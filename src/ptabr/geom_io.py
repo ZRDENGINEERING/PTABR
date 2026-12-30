@@ -317,6 +317,25 @@ def require_current_mesh(geom):
                              f"The run command updates it.")
 
 
+def stray_reference_lines(geom):
+    """Reference lines that touch no 2D area and no cross section. HEC-RAS 7.0.2 crashes on
+    them when the simulation starts (tested); reference points and areas do no harm."""
+    with open_hdf(geom.path) as f:
+        g = f["Geometry"]
+        lines = g.get("Reference Lines")
+        if lines is None or "Attributes" not in lines or "2D Flow Areas/Polygon Info" not in g:
+            return []
+        areas = _shapes(g["2D Flow Areas"], "Polygon", shapely.Polygon)
+        paths = _shapes(lines, "Polyline", shapely.LineString)
+        return [text(r["Name"]) for r, p in zip(lines["Attributes"][()], paths)
+                if r["USXSID"] < 0 and not shapely.intersects(areas, p).any()]
+
+
+def _shapes(grp, kind, make):
+    pts = grp[f"{kind} Points"][()]
+    return [make(pts[i:i + n]) for i, n in grp[f"{kind} Info"][()][:, :2].tolist()]
+
+
 def _read_area(grp, settings):
     name = settings["Name"]
     if name not in grp:

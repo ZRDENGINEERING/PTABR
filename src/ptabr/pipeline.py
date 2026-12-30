@@ -208,6 +208,10 @@ def run_ras(s, paths, geom):
     found = ras.running()
     if found:
         raise SystemExit(f"HEC-RAS is open ({', '.join(found)}). Close it and rerun.")
+    stray = geom_io.stray_reference_lines(geom)
+    if stray:
+        raise SystemExit(f"Not run: HEC-RAS crashes on reference lines outside the 2D area. "
+                         f"Delete from {geom.path.name[:-4]}: {', '.join(stray)}")
     if remesh.update(s, paths, geom):
         t = perf_counter()
         geom = geom_io.read_geometry(geom.path)
