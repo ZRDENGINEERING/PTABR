@@ -230,6 +230,13 @@ def terrain_changes(geom):
     with open_hdf(terrain_file(geom)) as f:
         for name, g in f.get("Modifications", {}).items():
             kind = next((k for k in ("Polyline", "Polygon") if k + " Points" in g), None)
+            if "Rectangles" in g:
+                # columns X, Y, Width, Height, AngleRotation; the file does not say if X, Y is the
+                # center or a corner, so the reach is the whole diagonal, right for both
+                for k, (x, y, wide, high) in enumerate(g["Rectangles"][()][:, :4].tolist()):
+                    r = _record(g["Attributes"][k]) if "Attributes" in g else {}
+                    mods.append((r.get("Name") or name, shapely.Point(x, y), float(np.hypot(wide, high)), None))
+                continue
             if kind is None or "Attributes" not in g:
                 raise LetRas(f"Terrain modification {name}: this type is not supported yet")
             pts = g[kind + " Points"][()]
