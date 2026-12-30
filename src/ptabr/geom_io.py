@@ -8,7 +8,10 @@ Layout learned from the model files themselves:
   Geometry/Structures/Property Tables/<structure>              Info, Values
 Cell arrays hold the real cells first, then boundary cells, which have no tables.
 """
+
 import xml.etree.ElementTree as ET
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -293,8 +296,9 @@ def points_times(path):
 
 
 def mesh_current(area):
-    """True if the saved cells were built from the current points: the model software gives
-    both the same time. None if the times are not there to compare."""
+    """True if the saved cells were built from the current points. Both must carry the same
+    time: with a later mesh time HEC-RAS rebuilds the mesh and drops the tables (tested).
+    None if the times are not there to compare."""
     if len(area.data["Cells FacePoint Indexes"]) < area.n_cells:
         return False
     points, mesh = parse_date(area.points_time), parse_date(area.attrs.get("Data Date"))
@@ -304,9 +308,9 @@ def mesh_current(area):
 def require_current_mesh(geom):
     for a in geom.areas:
         if mesh_current(a) is False:
-            raise SystemExit(f"{geom.path.name}, {a.name}: the points changed after the mesh was built "
+            raise SystemExit(f"{geom.path.name}, {a.name}: the mesh and its points have different times "
                              f"(points {a.points_time}, mesh {a.attrs.get('Data Date')}). "
-                             f"Regenerate the mesh in RAS Mapper, save, and rerun.")
+                             f"HEC-RAS would rebuild the mesh. Regenerate it in RAS Mapper, save, and rerun.")
 
 
 def _read_area(grp, settings):
@@ -445,8 +449,9 @@ def _write_raw(o, name, raw):
     h5py.h5a.create(o.id, name.encode(), kind, space).write(value, mtype=kind)
 
 
-def write_structures(path, base_path):
-    """Copy all structure tables from the base file, whose structures are the same."""
+def write_structures(path, base_path, names):
+    """Replace the structure tables with the base file's tables for the structures in names.
+    The numbers that link tables to structures are set for this geometry."""
     try:
         f = h5py.File(path, "r+")
     except OSError as e:
@@ -455,10 +460,43 @@ def write_structures(path, base_path):
         new, old = f[STRUCTS], b[STRUCTS]
         if "Property Tables" in new:
             del new["Property Tables"]
-        b.copy(old["Property Tables"], new, "Property Tables")
+        was = {text(r["Connection"]): text(r["Groupname"]) for r in old["Attributes"][()]}
+        group = new.create_group("Property Tables")
+        for k, raw in _raw_attrs(old["Property Tables"]).items():
+            _write_raw(group, k, raw)
+        n = 0
+        for r in new["Attributes"][()]:
+            if text(r["Connection"]) not in names:
+                continue
+            n += 1
+            key = text(r["Groupname"])
+            b.copy(old["Property Tables"][was[text(r["Connection"])]], group, key)
+            for k, v in (("IB Curve Number", n), ("SSN ID", r["SNN ID"])):
+                if k in group[key].attrs:
+                    group[key].attrs.modify(k, v)
+        if "NRCF" in group.attrs:
+            group.attrs.modify("NRCF", n)
         for k, raw in _raw_attrs(old).items():
             if k not in new.attrs:
                 _write_raw(new, k, raw)
+
+
+def _write_chunks(d, v):
+    """Compress on all cores and write; HDF5 itself compresses on one. Returns
+    [(position, stored bytes)], to check the file against."""
+    n = d.chunks[0]
+
+    def pack(i):
+        part = v[i:i + n]
+        if len(part) < n:
+            part = np.concatenate([part, np.full((n - len(part),) + v.shape[1:], d.fillvalue, v.dtype)])
+        return (i,) + (0,) * (v.ndim - 1), zlib.compress(np.ascontiguousarray(part), 1)
+
+    with ThreadPoolExecutor() as pool:
+        out = list(pool.map(pack, range(0, len(v), n)))
+    for at, raw in out:
+        d.id.write_direct_chunk(at, raw)
+    return out
 
 
 def write_tables(path, name, base_path, arrays, leave_out=()):
@@ -484,17 +522,20 @@ def write_tables(path, name, base_path, arrays, leave_out=()):
             if k not in MESH_FIELDS:
                 del a.attrs[k]
         f.flush()
+        stored = {}
         for k, v in arrays.items():
             dtype, chunks, fill, attrs = layout[k]
             if k in a:
                 del a[k]
-            d = a.create_dataset(k, data=v.astype(dtype), chunks=chunks, maxshape=(None,) + v.shape[1:],
+            d = a.create_dataset(k, v.shape, dtype, chunks=(chunks[0],) + v.shape[1:], maxshape=(None,) + v.shape[1:],
                                  fillvalue=fill, compression="gzip", compression_opts=1)
+            stored[k] = _write_chunks(d, v.astype(dtype, copy=False))
             for x, raw in attrs.items():
                 _write_raw(d, x, raw)
     with h5py.File(path, "r+") as f:
         a = f[AREAS][name]
-        bad = [k for k, v in arrays.items() if not np.array_equal(a[k][()], v, equal_nan=True)]
+        bad = [k for k, v in arrays.items() if a[k].shape != v.shape or any(
+            a[k].id.read_direct_chunk(at)[1] != raw for at, raw in stored[k])]
         n = int(next(r["Cell Count"] for r in f[AREAS]["Attributes"][()] if text(r["Name"]) == name))
         for key, count in (("Cells Volume Elevation", n), ("Faces Area Elevation", len(a["Faces FacePoint Indexes"]))):
             if not has_table(a[key + " Info"][()], a[key + " Values"], count).all():

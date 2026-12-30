@@ -17,6 +17,7 @@ import numpy as np
 from . import geom_io
 from .checks import DATE_TOL_S, FILES, SETTINGS, input_path
 
+NO_FACE = -2
 MATCH_DIGITS = 3        # decimals of a coordinate used to match locations
 
 
@@ -39,22 +40,23 @@ def compare(geom, area, base):
     reasons = _area_inputs(geom, area, old) + _overrides(geom, base)
     same = "inputs" if reasons else "unchanged"
 
-    lines = {k: i for i, k in enumerate(_face_lines(old))}
-    for i, k in enumerate(_face_lines(area)):
-        j, label = lines.get(k), same
-        if j is None:
-            j, label = lines.get(k[::-1]), "direction"
-        if j is not None:
-            face_was[i] = j
-            faces[i] = label if old.face_ok[j] else "no table"
+    was, now, back = _face_keys(old, area)
+    face_was, turned = _find(was, now), _find(was, back)
+    turned[face_was >= 0] = -1
+    faces[face_was >= 0], faces[turned >= 0] = same, "direction"
+    face_was = np.maximum(face_was, turned)
+    hit = face_was >= 0
+    faces[hit] = np.where(old.face_ok[face_was[hit]], faces[hit], "no table")
 
     # a cell is the same when all of its faces are, whichever way they are drawn
-    outlines = {k: i for i, k in enumerate(_cell_faces(old, np.arange(old.n_faces)))}
-    for i, k in enumerate(_cell_faces(area, face_was)):
-        j = None if -1 in k else outlines.get(k)
-        if j is not None:
-            cell_was[i] = j
-            cells[i] = same if old.cell_ok[j] else "no table"
+    a, b = _cell_faces(old, np.arange(old.n_faces)), _cell_faces(area, face_was)
+    wide = max(a.shape[1], b.shape[1])
+    a, b = (np.pad(x, ((0, 0), (0, wide - x.shape[1])), constant_values=NO_FACE) for x in (a, b))
+    known = (b != -1).all(1)
+    _, ids = np.unique(np.ascontiguousarray(np.vstack([a, b])).view(f"V{8 * wide}").ravel(), return_inverse=True)
+    cell_was[known] = _find(ids[:len(a)], ids[len(a):][known])
+    hit = cell_was >= 0
+    cells[hit] = np.where(old.cell_ok[cell_was[hit]], same, "no table")
     return AreaChange(cells, faces, cell_was, face_was, reasons)
 
 
@@ -78,26 +80,46 @@ def _same(a, b):
     return a.keys() == b.keys() and all(eq(a[k], b[k]) for k in a)
 
 
-def _face_lines(a):
-    """Each face as a tuple of points, from its first face point to its second."""
-    d = a.data
-    xy = [tuple(p) for p in np.round(d["FacePoints Coordinate"], MATCH_DIGITS).tolist()]
-    info, bends = d["Faces Perimeter Info"], d["Faces Perimeter Values"]
-    bends = None if bends is None else [tuple(p) for p in np.round(bends, MATCH_DIGITS).tolist()]
-    out = []
-    for i, (p, q) in enumerate(d["Faces FacePoint Indexes"].tolist()):
-        mid = []
-        if info is not None and bends is not None and info[i, 1] > 0:
-            mid = bends[info[i, 0]:info[i, 0] + info[i, 1]]
-        out.append((xy[p], *mid, xy[q]))
-    return out
+def _find(keys, wanted):
+    """Index in keys of each wanted one, -1 if absent."""
+    order = np.argsort(keys, kind="stable")
+    at = np.minimum(np.searchsorted(keys[order], wanted), len(keys) - 1)
+    return np.where(keys[order][at] == wanted, order[at], -1)
+
+
+def _face_keys(old, new):
+    """One number per face for its line of points: old faces, new faces, new faces reversed."""
+    pts = [np.round(a.data["FacePoints Coordinate"], MATCH_DIGITS) for a in (old, new)]
+    _, ids = np.unique(np.concatenate([p[:, 0] + 1j * p[:, 1] for p in pts]), return_inverse=True)
+    n, bends = len(ids), {(): 0}
+
+    def bend_ids(a):
+        """Number of the points between the ends of each face, forward and reversed."""
+        info, vals = a.data["Faces Perimeter Info"], a.data["Faces Perimeter Values"]
+        out = np.zeros((2, a.n_faces), np.int64)
+        if info is not None and vals is not None:
+            for i in np.flatnonzero(info[:, 1] > 0).tolist():
+                s, c = info[i]
+                line = [tuple(p) for p in np.round(vals[s:s + c], MATCH_DIGITS).tolist()]
+                out[:, i] = [bends.setdefault(tuple(x), len(bends)) for x in (line, line[::-1])]
+        return out
+
+    (b_old, _), (b_new, b_back) = bend_ids(old), bend_ids(new)
+    p, q = ids[old.data["Faces FacePoint Indexes"]].T.astype(np.int64)
+    r, s = ids[len(pts[0]) + new.data["Faces FacePoint Indexes"]].T.astype(np.int64)
+    m = len(bends)
+    return (p * n + q) * m + b_old, (r * n + s) * m + b_new, (s * n + r) * m + b_back
 
 
 def _cell_faces(a, ids):
-    """Each real cell as the set of its faces, numbered by ids."""
+    """Sorted faces of each real cell, numbered by ids; short rows are filled with NO_FACE."""
     info, vals = a.data["Cells Face and Orientation Info"], a.data["Cells Face and Orientation Values"]
-    f = ids[vals[:, 0]].tolist()
-    return [frozenset(f[s:s + c]) for s, c in info[:a.n_cells].tolist()]
+    start, count = info[:a.n_cells].T
+    k = np.arange(count.max())
+    has = k < count[:, None]
+    out = np.full(has.shape, NO_FACE, np.int64)
+    out[has] = ids[vals[(start[:, None] + k)[has], 0]]
+    return np.sort(out, axis=1)
 
 
 def _overrides(geom, base):

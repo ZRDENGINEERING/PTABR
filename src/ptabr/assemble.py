@@ -21,29 +21,29 @@ def arrays(area, old, old_extra, change, done):
     n, m = area.n_cells, area.n_faces
     out = {}
 
-    faces = _pick(old.data, FACE, change.face_was, done.faces, m)
-    out[FACE + " Info"], out[FACE + " Values"] = _pack(faces, m)
-    out["Faces Minimum Elevation"] = np.array([t[0, 0] for t in faces], np.float32)
+    out[FACE + " Info"], out[FACE + " Values"] = _merge(old.data, FACE, change.face_was, done.faces, m, m)
+    out["Faces Minimum Elevation"] = out[FACE + " Values"][out[FACE + " Info"][:, 0], 0]
     lows = old_extra["Faces Low Elevation Centroid"]
     out["Faces Low Elevation Centroid"] = np.array(
         [done.lows[i] if i in done.lows else lows[w] for i, w in enumerate(change.face_was.tolist())], np.float32)
-    out[PROFILE + " Info"], out[PROFILE + " Values"] = _pack(
-        _pick(old_extra, PROFILE, change.face_was, done.profiles, m), m)
+    out[PROFILE + " Info"], out[PROFILE + " Values"] = _merge(
+        old_extra, PROFILE, change.face_was, done.profiles, m, m)
 
-    cells = _pick(old.data, CELL, change.cell_was, done.cells, n)
-    lowest = np.array([t[0, 0] for t in cells], np.float32)
+    info, rows = _merge(old.data, CELL, change.cell_was, done.cells, n, n_all)
+    first = rows[info[:n, 0], 0]
+    lowest = first.copy()
     for side in area.data["Faces Cell Indexes"].T:          # a cell reaches down to its lowest face
         real = (side >= 0) & (side < n)
         np.minimum.at(lowest, side[real], out["Faces Minimum Elevation"][real])
     size = old.data["Cells Surface Area"]
     size = np.array([done.areas[i] if i in done.areas else size[w] for i, w in enumerate(change.cell_was.tolist())],
                     np.float32)
-    lowered = np.flatnonzero(lowest < [t[0, 0] for t in cells]).tolist()
+    lowered = np.flatnonzero(lowest < first).tolist()
     for i in sorted({*lowered, *done.cells}):
-        t = cells[i] = cells[i].copy()
+        t = rows[info[i, 0]:info[i].sum()]
         t[0, 0] = lowest[i]
         t[:, 1] = np.maximum(t[:, 1], min(done.pixel, size[i]) * (t[:, 0] - lowest[i]))    # no sliver at the bottom
-    out[CELL + " Info"], out[CELL + " Values"] = _pack(cells, n_all)
+    out[CELL + " Info"], out[CELL + " Values"] = info, rows
     out["Cells Minimum Elevation"] = _fill(lowest, n_all, np.nan)
     out["Cells Surface Area"] = _fill(size, n_all, 0)
     rough = old.data["Cells Center Manning's n"]
@@ -53,25 +53,25 @@ def arrays(area, old, old_extra, change, done):
     return out
 
 
-def _pick(old, key, was, new, n):
-    """Rows of each item: the new ones if computed, else the base's."""
+def _merge(old, key, was, new, n, n_all):
+    """(start and count per item, all rows): new rows where computed, else the base's. Items
+    past n have no rows. Unchanged neighbors are copied as one block."""
     info, vals = old[key + " Info"], old[key + " Values"]
-    out = []
-    for i, w in enumerate(was[:n].tolist()):
-        if i in new:
-            out.append(np.asarray(new[i], np.float32))
-        else:
-            s, c = info[w]
-            out.append(vals[s:s + c])
-    return out
-
-
-def _pack(tables, n):
-    """(start and count per item, all rows). Items past the end have no rows."""
-    count = np.zeros(n, np.int32)
-    count[:len(tables)] = [len(t) for t in tables]
+    was = was[:n].copy()
+    was[list(new)] = -1
+    count = np.zeros(n_all, np.int32)
+    count[:n] = np.where(was >= 0, info[was, 1], 0)
+    count[list(new)] = [len(t) for t in new.values()]
     start = np.concatenate([[0], np.cumsum(count)[:-1]]).astype(np.int32)
-    return np.column_stack([start, count]), np.vstack(tables).astype(np.float32)
+    out = np.empty((int(count.sum()), vals.shape[1]), np.float32)
+    first, last = info[was, 0], info[was].sum(1)        # rows in the base
+    cut = np.flatnonzero((was[1:] < 0) | (was[:-1] < 0) | (first[1:] != last[:-1])) + 1
+    for i, j in zip([0, *cut.tolist()], [*cut.tolist(), n]):
+        if was[i] >= 0:
+            out[start[i]:start[j - 1] + count[j - 1]] = vals[first[i]:last[j - 1]]
+    for i, t in new.items():
+        out[start[i]:start[i] + count[i]] = t
+    return np.column_stack([start, count]), out
 
 
 def _fill(values, n, rest):

@@ -1,5 +1,6 @@
 """Commands: read, summary, check, changes, compute, save, and all (every step but save).
 compute and save add a row to timings.csv in the output folder."""
+
 import csv
 import sys
 from datetime import datetime
@@ -162,24 +163,20 @@ def save(s, paths, geom):
 
 
 def _save_structures(geom, base, base_name):
-    """Structure tables do not depend on the mesh, so they are kept. An edited structure's old
-    table carries its old edit date, so HEC-RAS sees that and recomputes that one only. None are
-    kept if a structure is new, removed or changed without a new edit date.
-    True if no structure changed."""
-    diff = [f"{name} {w}" for name, w in chg.structures(geom, base)]
-    was = [(x.name, x.edited) for x in base.structures]
-    now = [(x.name, x.edited) for x in geom.structures]
-    dated = {n for (n, a), (_, b) in zip(was, now) if a != b}
-    if [n for n, _ in was] != [n for n, _ in now] or len(dated) != len(diff):
-        diff += [f"{n} removed" for n, _ in was if n not in dict(now)]
-        print(f"  Structure tables not copied, HEC-RAS has to compute them: {', '.join(diff)}")
-        return False
-    n = sum(x.table is not None for x in base.structures)
-    if n:
-        geom_io.write_structures(geom.path, base.path)
-        print(f"  {n} structure tables copied from {base_name}"
-              + (f"; HEC-RAS will recompute the edited ones: {', '.join(sorted(dated))}" if diff else ""))
-    return not diff
+    """Structure tables do not depend on the mesh, so all that still apply are kept. HEC-RAS
+    computes the rest: new structures, which have no table, and edited ones, whose old table
+    carries an older edit date. A structure that differs without a new edit date loses its
+    table. True if no structure changed."""
+    diff = dict(chg.structures(geom, base))
+    was = {x.name: x for x in base.structures}
+    keep = [x.name for x in geom.structures if x.name in was and was[x.name].table is not None
+            and (x.name not in diff or x.edited != was[x.name].edited)]
+    if keep:
+        geom_io.write_structures(geom.path, base.path, keep)
+        print(f"  {len([n for n in keep if n not in diff])} structure tables copied from {base_name}")
+    if diff:
+        print(f"  Structures left for HEC-RAS to compute: {', '.join(diff)}")
+    return not diff and len(was) == len(geom.structures)
 
 
 COMMANDS = {"read": [read], "summary": [summary], "check": [check], "changes": [changes],
