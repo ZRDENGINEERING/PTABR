@@ -10,12 +10,11 @@ Items are matched by location, not index, because an edit renumbers the mesh.
   no table     the base has the item but no complete table for it
 """
 from dataclasses import dataclass, field
-from datetime import datetime
 
 import numpy as np
 
 from . import geom_io
-from .checks import DATE_TOL_S, FILES, SETTINGS, input_path
+from .checks import FAIL, made_from
 
 NO_FACE = -2
 MATCH_DIGITS = 3        # decimals of a coordinate used to match locations
@@ -124,30 +123,10 @@ def _cell_faces(a, ids):
 
 def _overrides(geom, base):
     """Manning's n, infiltration and percent impervious values and regions set in the geometry."""
-    def plain(v):               # the area name is a label added when tables are computed
-        return repr({n: v[n].tolist() for n in v.dtype.names if n != "2D Area Name"} if v.dtype.names else v.tolist())
-    now, was = ({k: plain(v) for k, v in geom_io.land_overrides(g).items()} for g in (geom, base))
+    now, was = (geom_io.land_overrides(g.path) for g in (geom, base))
     return [f"{k} differs" for k in sorted(now.keys() | was.keys()) if now.get(k) != was.get(k)]
 
 
 def _area_inputs(geom, area, old):
-    """Inputs now, against what the base tables were made from."""
-    out = []
-    for what, (name_key, date_key) in FILES.items():
-        now, was = geom.attrs.get(name_key), old.attrs.get(name_key)
-        if (now or "") != (was or ""):
-            out.append(f"{what}: {was or 'none'} -> {now or 'none'}")
-            continue
-        saved = geom_io.parse_date(old.attrs.get(date_key))
-        path = now and input_path(geom, what, now)
-        if not path or not saved:
-            continue
-        if not path.is_file():
-            out.append(f"{what} file not found: {path}")
-        elif abs((datetime.fromtimestamp(path.stat().st_mtime) - saved).total_seconds()) > DATE_TOL_S:
-            out.append(f"{what} file date changed")
-    for saved_key, now_key in SETTINGS.items():
-        x, y = old.attrs.get(saved_key), area.settings.get(now_key)
-        if x is not None and y is not None and abs(float(x) - float(y)) >= 1e-6:
-            out.append(f"{saved_key}: {float(x):g} -> {float(y):g}")
-    return out
+    """Inputs now that differ from what the base tables were made from."""
+    return [detail for result, detail in made_from(geom, area, old.attrs) if result == FAIL]

@@ -250,16 +250,27 @@ def terrain_changes(geom):
     return mods, seams
 
 
-def land_overrides(geom):
-    """Every array the geometry holds on Manning's n, infiltration or percent impervious, by
-    name, without the lists of mesh items that the model software rebuilds."""
+def land_overrides(path):
+    """{name: values as text} for every array a geometry or results file holds on Manning's n,
+    infiltration or percent impervious, without the lists of mesh items that the model
+    software rebuilds and without the area name, a label it adds when it computes tables."""
+    def plain(v):
+        return repr({n: v[n].tolist() for n in v.dtype.names if n != "2D Area Name"} if v.dtype.names else v.tolist())
     out = {}
-    with open_hdf(geom.path) as f:
+    with open_hdf(path) as f:
         for group in f["Geometry"]:
             if any(w in group for w in ("Land Cover", "Infiltration", "Impervious")):
                 f["Geometry"][group].visititems(
                     lambda n, x, g=group: out.update({f"{g}/{n}": x[()]}) if isinstance(x, h5py.Dataset) else None)
-    return {k: v for k, v in out.items() if k.split("/")[-1] not in ("External Faces", "Internal Cells", "Internal Faces")}
+    return {k: plain(v) for k, v in out.items()
+            if k.split("/")[-1] not in ("External Faces", "Internal Cells", "Internal Faces")}
+
+
+def fingerprint(path, name, key):
+    """A fingerprint HEC-RAS saved with an area's tables, as bytes; None if there is none."""
+    with open_hdf(path) as f:
+        a = f[AREAS].get(name)
+        return np.asarray(a.attrs[key]).tobytes() if a is not None and key in a.attrs else None
 
 
 def read_land_cover(geom, name):

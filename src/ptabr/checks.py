@@ -5,8 +5,9 @@
   exists      every real cell and face has a complete table
   ras_status  what the model software itself reported in the newest run, and whether the
               geometry and tables are still the ones it looked at
-  inputs      terrain / land cover dates, table settings and structure edit dates saved
-              with the tables, against the files and settings now
+  inputs      what the tables were made from, saved with them, against the files, settings and
+              regions now. These are the fields HEC-RAS 7.0.2 reacted to when each was changed
+              alone on a small model; a missing one counts as a change there too
 """
 
 from datetime import datetime
@@ -25,9 +26,17 @@ SETTINGS = {
     "Face Area Conveyance Ratio": "Face Conv Ratio",
     "Laminar Depth": "Laminar Depth",
     "Manning's n": "Mann",
+    "Composite LC": "Composite LC",
+    "Multiple Face Mann n": "Multiple Face Mann n",
 }
 FILES = {"Terrain": ("Terrain Filename", "Terrain File Date"),
-         "Land cover": ("Land Cover Filename", "Land Cover File Date")}
+         "Land cover": ("Land Cover Filename", "Land Cover Date Last Modified"),
+         "Percent impervious": ("Percent Impervious Filename", "Percent Impervious Date Last Modified")}
+# regions and values set in the geometry: their groups, the layer they belong to, and the
+# fingerprint saved with the tables
+REGIONS = {"Manning's n regions": ("Land Cover", "Land Cover Filename", "Property Tables LC Hash"),
+           "Percent impervious regions": ("Impervious", "Percent Impervious Filename",
+                                          "Percent Impervious Override Table Hash")}
 DATE_TOL_S = 2      # file dates can shift this much when copied
 
 
@@ -86,17 +95,7 @@ def inputs(geom):
     for a in geom.areas:
         if a.data[geom_io.TABLES[0]] is None and a.data[geom_io.TABLES[2]] is None:
             continue
-        for what, (name_key, date_key) in FILES.items():
-            name, saved = a.attrs.get(name_key), geom_io.parse_date(a.attrs.get(date_key))
-            if name and saved:
-                rows.append((a.name, "inputs", *_file_date(what, input_path(geom, what, name), saved)))
-        for saved_key, now_key in SETTINGS.items():
-            x, y = a.attrs.get(saved_key), a.settings.get(now_key)
-            if x is None or y is None:
-                continue
-            same = abs(float(x) - float(y)) < 1e-6
-            rows.append((a.name, "inputs", OK if same else FAIL,
-                         f"{saved_key}: {float(x):g} in tables, {float(y):g} now"))
+        rows += [(a.name, "inputs", *r) for r in made_from(geom, a, a.attrs) + _regions(geom, a)]
     for s in geom.structures:
         if s.table is not None:
             x = s.table.get("Edited Date/Time")
@@ -105,10 +104,57 @@ def inputs(geom):
     return rows
 
 
+def made_from(geom, area, saved):
+    """[(result, detail)]: the layers and settings saved with a set of tables, against the
+    area's now."""
+    rows = []
+    for what, (name_key, date_key) in FILES.items():
+        was, now = saved.get(name_key) or "", geom.attrs.get(name_key) or ""
+        if not was and not now:
+            continue
+        if Path(was) != Path(now):
+            rows.append((FAIL, f"{what}: {was or 'none'} in tables, {now or 'none'} now"))
+            continue
+        rows.append(_file_date(what, input_path(geom, what, now), geom_io.parse_date(saved.get(date_key))))
+    for saved_key, now_key in SETTINGS.items():
+        x, y = saved.get(saved_key), area.settings.get(now_key)
+        if y is None:
+            continue
+        same = x is not None and abs(float(x) - float(y)) < 1e-6
+        rows.append((OK if same else FAIL,
+                     f"{saved_key}: {'not saved' if x is None else f'{float(x):g}'} in tables, {float(y):g} now"))
+    return rows
+
+
+def _regions(geom, area):
+    """How HEC-RAS makes the fingerprints is not published, so the values are compared with
+    those in the newest run, if that run had tables with the same fingerprint."""
+    rows, run, now = [], None, None
+    for what, (word, layer, key) in REGIONS.items():
+        if not geom.attrs.get(layer):
+            continue
+        run = run or geom_io.latest_run(geom)
+        now = geom_io.land_overrides(geom.path) if now is None else now
+        mine = {k: v for k, v in now.items() if word in k.split("/")[0]}
+        mark = geom_io.fingerprint(geom.path, area.name, key)
+        if mark is None:
+            rows.append((FAIL if mine else OK, f"{what}: no fingerprint in tables, {'some' if mine else 'none'} now"))
+        elif run[0] is None or geom_io.fingerprint(run[0].path, area.name, key) != mark:
+            rows.append((NOTE, f"{what}: no run with these tables to compare with"))
+        else:
+            was = {k: v for k, v in geom_io.land_overrides(run[0].path).items() if word in k.split("/")[0]}
+            diff = sorted(k for k in was.keys() | mine.keys() if was.get(k) != mine.get(k))
+            rows.append((FAIL if diff else OK, f"{what}: {'changed since' if diff else 'same as in'} "
+                                               f"{run[0].path.name}" + (f" ({', '.join(diff)})" if diff else "")))
+    return rows
+
+
 def _file_date(what, path, saved):
     if not path.is_file():
         return FAIL, f"{what} file not found: {path}"
     now = datetime.fromtimestamp(path.stat().st_mtime)
+    if saved is None:
+        return FAIL, f"{what}: no date in tables, {now:%d %b %Y %H:%M:%S} now"
     same = abs((now - saved).total_seconds()) <= DATE_TOL_S
     return OK if same else FAIL, f"{what} dated {saved:%d %b %Y %H:%M:%S} in tables, {now:%d %b %Y %H:%M:%S} now"
 
