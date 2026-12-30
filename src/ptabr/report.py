@@ -7,7 +7,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-from . import geom_io, tables_2d
+from . import geom_io
 from .mesh import Shapes
 
 FONT = "Aptos Narrow"
@@ -140,33 +140,6 @@ def _ends(area, key, low, i, R):
     return [None if z is None or i >= len(z) else float(rnd(z[i], R["elevation"])),
             None if top is None else float(rnd(top[0], R["elevation"])),
             None if top is None else float(rnd(top[1], R["area"]))]
-
-
-def computed_sheets(geom, found, done, R, over):
-    """Every computed item against the table saved in the geometry file, and the ones that
-    differ by more than over. Differences are in percent; see tables_2d.difference."""
-    head = ["2D area", "Type", "Index", "Change", "Min elev PTABR", "Min elev RAS",
-            "Volume / area diff %", "Wetted perimeter diff %", "Points PTABR", "Points RAS"]
-    rows, large = [], []
-    for a in geom.areas:
-        c = done[a.name]
-        for what, tables, ok, key, labels in (
-                ("cell", c.cells, a.cell_ok, tables_2d.CELL, found[a.name].cells),
-                ("face", c.faces, a.face_ok, tables_2d.FACE, found[a.name].faces)):
-            for i, mine in tables.items():
-                ras = geom_io.rows(a, key, i) if ok[i] else None
-                diff = [None if ras is None else tables_2d.difference(mine, ras, k)
-                        for k in ((1,) if what == "cell" else (1, 2))]
-                diff += [None] * (2 - len(diff))
-                row = [a.name, what, i, labels[i], float(rnd(mine[0, 0], R["elevation"])),
-                       None if ras is None else float(rnd(ras[0, 0], R["elevation"])),
-                       *[None if d is None else round(d * 100, 2) for d in diff],
-                       len(mine), None if ras is None else len(ras)]
-                rows.append(row)
-                if any(d is not None and d > over for d in diff):
-                    large.append(row)
-        rows += [[a.name, what, i, "no terrain"] for what, i in c.no_terrain]
-    return {"Computed": (head, rows), "Large differences": (head, large)}
 
 
 # ---- map layers -------------------------------------------------------------------------

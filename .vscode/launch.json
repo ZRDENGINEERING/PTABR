@@ -54,20 +54,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: compute",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "${workspaceFolder}/src/main_ptabr.py",
-            "python": "C:\\OSGeo4W\\bin\\python3.exe",
-            "args": [
-                "compute"
-            ],
-            "cwd": "${workspaceFolder}/src",
-            "console": "integratedTerminal",
-            "justMyCode": false
-        },
-        {
-            "name": "ptabr: all",
+            "name": "ptabr: all (reports only)",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -80,7 +67,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: save (writes to model)",
+            "name": "ptabr: save",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -93,7 +80,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: run (saves, then runs one plan in HEC-RAS)",
+            "name": "ptabr: run one plan in HEC-RAS",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",

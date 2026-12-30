@@ -10,7 +10,7 @@ HEC-RAS on that plan only, and reports whether HEC-RAS kept the tables. HEC-RAS 
 does not: first tables, changes that affect the whole area, and new or edited structures. The base
 geometry's plan is not run again while its results are up to date.
 
-`compute` and `save` add their times to `timings.csv` in the output folder, `run` to `runs.csv`.
+Times are added to `timings.csv` (tables) and `runs.csv` (HEC-RAS runs) in the output folder.
 
 # HEC-RAS
 

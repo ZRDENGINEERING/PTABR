@@ -1,5 +1,5 @@
-"""Commands: read, summary, check, changes, compute, save, run, and all (every step but save
-and run). compute and save add a row to timings.csv in the output folder, run to runs.csv."""
+"""Commands: read, summary, check, changes, save, run, and all (every step but save and run).
+save adds a row to timings.csv in the output folder, run to runs.csv."""
 
 import csv
 import sys
@@ -128,34 +128,6 @@ def _compute(geom, found):
     return done
 
 
-def compute(s, paths, geom):
-    """Tables for the changed cells and faces, compared with the ones in the geometry file.
-    Nothing is saved to the model."""
-    marks = [perf_counter() - geom.read_s]
-    base, found = _changed(s, paths, geom)
-    marks.append(perf_counter())
-    done = _compute(geom, found)
-    marks.append(perf_counter())
-    over = s.get("LIST_OVER", 0.01)
-    sheets = report.computed_sheets(geom, found, done, s["ROUND"], over)
-    book = _book(paths, geom)
-    report.write_sheets(book, sheets)
-    rows, large = sheets["Computed"][1], sheets["Large differences"][1]
-    for what in ("cell", "face"):
-        mine = [r for r in rows if r[1] == what and len(r) > 4]
-        for col, name in ((6, "volume" if what == "cell" else "area"), (7, "wetted perimeter")):
-            d = [r[col] for r in mine if r[col] is not None]
-            if d:
-                print(f"  {what}s: {len(mine):,} computed, {name} difference "
-                      f"median {np.median(d):.2f}%, 95th percentile {np.percentile(d, 95):.2f}%, max {max(d):.2f}%")
-        print(f"  {what}s over {over:.0%}: {sum(r[1] == what for r in large):,}")
-    missing = sum(len(c.no_terrain) for c in done.values())
-    if missing:
-        print(f"  No terrain under {missing:,} cells or faces")
-    print(f"  {book}")
-    _log_time(paths, geom, base, "compute", done, marks + [perf_counter()])
-
-
 def save(s, paths, geom):
     """Compute the changed tables, add the unchanged ones from the base, and write them into
     the geometry file, marked current. Stops before writing if an input differs."""
@@ -261,7 +233,7 @@ def run_ras(s, paths, geom):
 
 
 COMMANDS = {"read": [read], "summary": [summary], "check": [check], "changes": [changes],
-            "compute": [compute], "save": [save], "run": [run_ras]}
+            "save": [save], "run": [run_ras]}
 
 
 def run(s):
@@ -272,6 +244,6 @@ def run(s):
     t = perf_counter()
     geom = geom_io.read_geometry(geom_io.geometry_path(paths.prj, s.get("GEOM")))
     geom.read_s = perf_counter() - t
-    steps = COMMANDS.get(cmd) or [read, summary, check] + ([changes, compute] if s.get("BASE") else [])
+    steps = COMMANDS.get(cmd) or [read, summary, check] + ([changes] if s.get("BASE") else [])
     for step in steps:
         step(s, paths, geom)

@@ -244,16 +244,3 @@ def simplify(x, y, scale, tol):
             keep[k] = True
             todo += [(i, k), (k, j)]
     return keep
-
-
-def difference(mine, ras, col):
-    """Largest gap between two curves, read at the same elevations over the range both cover,
-    as a share of the RAS value at the top of that range. None if they do not overlap."""
-    lo, hi = max(mine[0, 0], ras[0, 0]), min(mine[-1, 0], ras[-1, 0])
-    if hi <= lo:
-        return None
-    h = np.concatenate([mine[:, 0], ras[:, 0], [lo, hi]])
-    h = h[(h >= lo) & (h <= hi)]
-    a, b = np.interp(h, mine[:, 0], mine[:, col]), np.interp(h, ras[:, 0], ras[:, col])
-    top = np.interp(hi, ras[:, 0], ras[:, col])
-    return float(np.abs(a - b).max() / top) if top > 0 else None
