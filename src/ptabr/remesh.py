@@ -62,8 +62,9 @@ def _area(paths, geom, area, base_path):
     for ref_points, ref_lines in _references(saved, base_path, area.name, RasGeom):
         points, done = patch.move_points(points, ref_lines, lines, default, poly, ref_points)
         moved += done
-    for name, out, new in moved:
-        print(f"  {area.name}: breakline {name} changed, {out} points removed and {new} added")
+    for name, out, new, fill in moved:
+        print(f"  {area.name}: breakline {name} changed, {out} points removed, {new} added along it"
+              + (f" and {fill} to fill holes" if fill else ""))
 
     current = geom_io.mesh_current(area)
     if not moved and current is not False:
