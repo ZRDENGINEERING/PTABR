@@ -327,8 +327,10 @@ def stray_reference_lines(geom):
             return []
         areas = _shapes(g["2D Flow Areas"], "Polygon", shapely.Polygon)
         paths = _shapes(lines, "Polyline", shapely.LineString)
-        return [text(r["Name"]) for r, p in zip(lines["Attributes"][()], paths)
-                if r["USXSID"] < 0 and not shapely.intersects(areas, p).any()]
+        rows = lines["Attributes"][()]
+        on_1d = rows["USXSID"] >= 0 if "USXSID" in rows.dtype.names else np.zeros(len(rows), bool)
+        return [text(r["Name"]) for r, p, x in zip(rows, paths, on_1d)
+                if not x and not shapely.intersects(areas, p).any()]
 
 
 def _shapes(grp, kind, make):
