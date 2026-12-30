@@ -97,7 +97,7 @@ def run_plan(exe, prj, plan):
     start = time.perf_counter()
     try:
         _write(prj, one)
-        # the paths need their quotes: without them HEC-RAS quits and computes nothing
+        # the paths need their quotes: without them HEC-RAS only opens its window
         p = subprocess.Popen(f'"{exe}" -c "{prj}" "{prj.with_suffix("." + plan)}"')
         try:
             p.wait()
