@@ -9,7 +9,8 @@ What the manual leaves open is decided here, not copied from the software:
   - points are dropped with the Douglas-Peucker method (Douglas and Peucker, 1973); a
     tolerance is an error in water level: volume error / wet area, or area error / wet width
   - no wall is added to the wetted perimeter at the ends of a face
-  - conveyance points stop being added when they are closer than the face area tolerance
+  - conveyance points stop being added when they are closer than a quarter of the laminar
+    depth: closer ones add many rows and hardly any accuracy
   - a cell is wet over at least one terrain pixel from its lowest point up (applied in
     assemble); a sliver of a pixel at the bottom makes the computed water level run away
   - every table covers at least the laminar (sheet flow) depth, so flat ground has one too
@@ -201,7 +202,7 @@ def face_table(sec, n, area_tol, conv_ratio, min_depth):
         h = np.append(h, h[0] + min_depth)
     a, _, w = sec.at(h)
     h = h[simplify(h, a, np.maximum(w, 1e-6), area_tol)]
-    h = add_conveyance_points(sec, n, h, conv_ratio, max(area_tol, 0.001))
+    h = add_conveyance_points(sec, n, h, conv_ratio, max(area_tol, min_depth / 4, 0.001))
     a, p, _ = sec.at(h)
     return np.column_stack([h, a, p, np.full(len(h), float(n))])
 
