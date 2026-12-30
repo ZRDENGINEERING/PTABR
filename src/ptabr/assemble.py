@@ -29,6 +29,7 @@ def arrays(area, old, old_extra, change, done):
         [done.lows[i] if i in done.lows else lows[w] for i, w in enumerate(change.face_was.tolist())], np.float32)
     out[PROFILE + " Info"], out[PROFILE + " Values"] = _merge(
         old_extra, PROFILE, change.face_was, done.profiles, m, m)
+    _turn(out, np.flatnonzero(change.turned & (change.faces == "unchanged")).tolist())
 
     info, rows = _merge(old.data, CELL, change.cell_was, done.cells, n, n_all)
     first = rows[info[:n, 0], 0]
@@ -58,6 +59,17 @@ def arrays(area, old, old_extra, change, done):
                               old_extra[k].dtype)
     out["FacePoints Elevation"] = _point_elevations(area, old, old_extra["FacePoints Elevation"], done)
     return out
+
+
+def _turn(out, faces):
+    """Copied faces that start from the other end: stations count from there. Area, perimeter
+    and n by water level stay the same."""
+    info, vals = out[PROFILE + " Info"], out[PROFILE + " Values"]
+    for i in faces:
+        rows = slice(info[i, 0], info[i].sum())
+        length = vals[rows][-1, 0]
+        vals[rows] = np.column_stack([length - vals[rows][::-1, 0], vals[rows][::-1, 1]])
+        out["Faces Low Elevation Centroid"][i] = length - out["Faces Low Elevation Centroid"][i]
 
 
 def _merge(old, key, was, new, n, n_all):

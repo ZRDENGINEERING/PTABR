@@ -3,9 +3,8 @@ geometry whose tables are complete. Reads only; computes no tables.
 
 Items are matched by location, not index, because an edit renumbers the mesh.
 
-  unchanged    same shape and same inputs as in the base
+  unchanged    same shape and same inputs as in the base; a face may be drawn the other way round
   new shape    no cell or face with this outline in the base
-  direction    same face, drawn the other way round, so its table starts from the other end
   inputs       terrain, land cover or table settings differ, which affects the whole area
   no table     the base has the item but no complete table for it
 """
@@ -26,6 +25,7 @@ class AreaChange:
     faces: np.ndarray
     cell_was: np.ndarray    # index in the base, -1 if none
     face_was: np.ndarray
+    turned: np.ndarray      # True for faces drawn the other way round than in the base
     reasons: list = field(default_factory=list)     # whole-area input differences
 
 
@@ -34,17 +34,18 @@ def compare(geom, area, base):
     cells = np.full(area.n_cells, "new shape", object)
     faces = np.full(area.n_faces, "new shape", object)
     cell_was, face_was = np.full(area.n_cells, -1), np.full(area.n_faces, -1)
+    turned = np.full(area.n_faces, -1)
     if old is None:
-        return AreaChange(cells, faces, cell_was, face_was, ["2D area is not in the base"])
+        return AreaChange(cells, faces, cell_was, face_was, turned >= 0, ["2D area is not in the base"])
     reasons = _area_inputs(geom, area, old) + _overrides(geom, base)
     same = "inputs" if reasons else "unchanged"
 
     was, now, back = _face_keys(old, area)
     face_was, turned = _find(was, now), _find(was, back)
     turned[face_was >= 0] = -1
-    faces[face_was >= 0], faces[turned >= 0] = same, "direction"
     face_was = np.maximum(face_was, turned)
     hit = face_was >= 0
+    faces[hit] = same
     faces[hit] = np.where(old.face_ok[face_was[hit]], faces[hit], "no table")
 
     # a cell is the same when all of its faces are, whichever way they are drawn
@@ -56,7 +57,7 @@ def compare(geom, area, base):
     cell_was[known] = _find(ids[:len(a)], ids[len(a):][known])
     hit = cell_was >= 0
     cells[hit] = np.where(old.cell_ok[cell_was[hit]], same, "no table")
-    return AreaChange(cells, faces, cell_was, face_was, reasons)
+    return AreaChange(cells, faces, cell_was, face_was, turned >= 0, reasons)
 
 
 def structures(geom, base):

@@ -17,8 +17,9 @@ What the manual leaves open is decided here, not copied from the software:
   - with several n values, a face is split where it crosses into another land cover pixel; a dry
     face has the n of its lowest ground
   - no wall is added to the wetted perimeter at the ends of a face
-  - conveyance points stop being added when they are closer than a quarter of the laminar
-    depth: closer ones add many rows and hardly any accuracy
+  - a face table keeps the fewest rows that meet the area tolerance and the conveyance ratio;
+    the ratio is not checked between rows closer than twice the laminar depth, where it adds
+    many rows and hardly any accuracy
   - no cell is wet over less than one terrain pixel (applied in assemble with the next rule)
   - every table covers at least the laminar (sheet flow) depth, so flat ground has one too
 """
@@ -259,27 +260,41 @@ def face_table(sec, n, area_tol, conv_ratio, min_depth):
     h = sec.h
     if h[-1] - h[0] < min_depth:
         h = np.append(h, h[0] + min_depth)
-    a, _, w = sec.at(h)
-    h = h[simplify(h, a, np.maximum(w, 1e-6), area_tol)]
-    h = add_conveyance_points(sec, n, h, conv_ratio, max(area_tol, min_depth / 4, 0.001))
+    h = fewest_rows(sec, n, h, area_tol, conv_ratio, max(area_tol, min_depth, 0.001))
     a, p, _ = sec.at(h)
     return np.column_stack([h, a, p, roughness(n, h)])
 
 
-def add_conveyance_points(sec, n, h, ratio, min_step):
-    """Add a point halfway wherever straight-line conveyance is off by more than ratio."""
-    k = sec.conveyance(h, n)
-    a, b, ka, kb, new = h[:-1], h[1:], k[:-1], k[1:], [h]
-    while len(a):
-        m = (a + b) / 2
-        far = m - a >= min_step
-        a, b, ka, kb, m = a[far], b[far], ka[far], kb[far], m[far]
-        km = sec.conveyance(m, n)
-        off = np.abs((ka + kb) / 2 - km) > ratio * km
-        a, b, ka, kb, m, km = a[off], b[off], ka[off], kb[off], m[off], km[off]
-        new.append(m)
-        a, b, ka, kb = (np.concatenate(x) for x in ((a, m), (m, b), (ka, km), (km, kb)))
-    return np.unique(np.concatenate(new))
+def fewest_rows(sec, n, h, area_tol, conv_ratio, step):
+    """The fewest of the water levels h, and levels between them, that keep straight-line area and
+    conveyance between rows within the tolerances. Each row is followed by the farthest one that
+    still does. Gaps under two steps are not checked for conveyance."""
+    gap = np.diff(h)
+    parts = np.maximum(np.ceil(gap / step), 2).astype(int)
+    k = np.arange(parts.sum()) - np.repeat(np.cumsum(parts) - parts, parts)
+    h = np.append(np.repeat(h[:-1], parts) + k * np.repeat(gap / parts, parts), h[-1])
+    a, _, w = sec.at(h)
+    c, off_a = sec.conveyance(h, n), area_tol * np.maximum(w, 1e-6)
+    off_c = conv_ratio * c
+
+    def fits(i, j):
+        m = slice(i + 1, j)
+        t = (h[m] - h[i]) / (h[j] - h[i])
+        return ((np.abs(a[i] + (a[j] - a[i]) * t - a[m]) <= off_a[m]).all() and
+                (h[j] - h[i] < 2 * step or (np.abs(c[i] + (c[j] - c[i]) * t - c[m]) <= off_c[m]).all()))
+
+    keep, i, last = [0], 0, len(h) - 1
+    while i < last:
+        good, jump = i + 1, 2
+        while i + jump <= last and fits(i, i + jump):
+            good, jump = i + jump, jump * 2
+        bad = min(i + jump, last + 1)
+        while bad - good > 1:
+            m = (good + bad) // 2
+            good, bad = (m, bad) if fits(i, m) else (good, m)
+        keep.append(good)
+        i = good
+    return h[keep]
 
 
 def simplify(x, y, scale, tol):
