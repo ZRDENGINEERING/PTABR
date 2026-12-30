@@ -2,7 +2,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "ptabr: read",
+            "name": "00 ptabr: read",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -15,7 +15,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: summary",
+            "name": "01 ptabr: summary",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -28,7 +28,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: check",
+            "name": "02 ptabr: check",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -41,7 +41,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: changes",
+            "name": "03 ptabr: changes",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -54,20 +54,7 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: all (reports only)",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "${workspaceFolder}/src/main_ptabr.py",
-            "python": "C:\\OSGeo4W\\bin\\python3.exe",
-            "args": [
-                "all"
-            ],
-            "cwd": "${workspaceFolder}/src",
-            "console": "integratedTerminal",
-            "justMyCode": false
-        },
-        {
-            "name": "ptabr: save",
+            "name": "04 ptabr: save",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
@@ -80,13 +67,26 @@
             "justMyCode": false
         },
         {
-            "name": "ptabr: run one plan in HEC-RAS",
+            "name": "05 ptabr: run one plan in HEC-RAS",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main_ptabr.py",
             "python": "C:\\OSGeo4W\\bin\\python3.exe",
             "args": [
                 "run"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "90 ptabr: all (reports only)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "all"
             ],
             "cwd": "${workspaceFolder}/src",
             "console": "integratedTerminal",
