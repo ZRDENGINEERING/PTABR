@@ -1,0 +1,96 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "ptabr: read",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "read"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "ptabr: summary",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "summary"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "ptabr: check",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "check"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "ptabr: changes",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "changes"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "ptabr: compute",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "compute"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "ptabr: all",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "all"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "ptabr: save (writes to model)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/main_ptabr.py",
+            "python": "C:\\OSGeo4W\\bin\\python3.exe",
+            "args": [
+                "save"
+            ],
+            "cwd": "${workspaceFolder}/src",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        }
+    ]
+}

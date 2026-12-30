@@ -1,0 +1,142 @@
+"""Are the property tables complete and current? Each check returns rows
+(item, check, result, detail); verdict() combines them per 2D area.
+
+  mesh        always run: the mesh was built from the current computation points
+  exists      every real cell and face has a complete table
+  ras_status  what the model software itself reported in the newest run, and whether the
+              geometry and tables are still the ones it looked at
+  inputs      terrain / land cover dates, table settings and structure edit dates saved
+              with the tables, against the files and settings now
+"""
+from datetime import datetime
+from pathlib import Path
+
+from . import geom_io
+
+OK, FAIL, NOTE = "ok", "FAIL", "note"
+
+# saved with the tables -> current 2D area setting
+SETTINGS = {
+    "Cell Volume Tolerance": "Cell Vol Tol",
+    "Cell Minimum Area Fraction": "Cell Min Area Fraction",
+    "Face Profile Tolerance": "Face Profile Tol",
+    "Face Area Elevation Tolerance": "Face Area Tol",
+    "Face Area Conveyance Ratio": "Face Conv Ratio",
+    "Laminar Depth": "Laminar Depth",
+    "Manning's n": "Mann",
+}
+FILES = {"Terrain": ("Terrain Filename", "Terrain File Date"),
+         "Land cover": ("Land Cover Filename", "Land Cover File Date")}
+DATE_TOL_S = 2      # file dates can shift this much when copied
+
+
+def mesh(geom):
+    rows = []
+    for a in geom.areas:
+        ok = geom_io.mesh_current(a)
+        rows.append((a.name, "mesh", NOTE if ok is None else OK if ok else FAIL,
+                     f"points changed {a.points_time}, mesh built {a.attrs.get('Data Date')}"))
+    return rows
+
+
+def input_path(geom, what, name):
+    """File behind a saved terrain or land cover name."""
+    return geom_io.terrain_file(geom) if what == "Terrain" else geom.path.parent / Path(name)
+
+
+def exists(geom):
+    rows = []
+    for a in geom.areas:
+        for what, ok in (("cells", a.cell_ok), ("faces", a.face_ok)):
+            n = int((~ok).sum())
+            rows.append((a.name, "exists", FAIL if n else OK, f"{n:,} of {len(ok):,} {what} have no table"))
+    for s in geom.structures:
+        if s.table is None:
+            rows.append((s.name, "exists", NOTE, f"no table saved ({s.mode})"))
+    return rows
+
+
+def ras_status(geom):
+    run, skipped = geom_io.latest_run(geom)
+    rows = [(p, "ras_status", NOTE, "plan result could not be opened; skipped") for p in skipped]
+    for a in geom.areas:
+        if run is None:
+            rows.append((a.name, "ras_status", NOTE, "no run found for this geometry"))
+            continue
+        said = [x.strip() for x in run.messages.splitlines()
+                if x.strip().startswith(a.name + ":") and "property tables" in x.lower()]
+        when = f"{run.path.name}, {run.started:%d %b %Y %H:%M}"
+        if not said:
+            rows.append((a.name, "ras_status", NOTE, f"no table status reported ({when})"))
+            continue
+        current = all(x.lower().endswith("tables are current.") for x in said)
+        rows.append((a.name, "ras_status", OK if current else NOTE, f"{' | '.join(said)} ({when})"))
+        moved = (run.geom_time != geom.attrs.get("Geometry Time")
+                 or run.data_dates.get(a.name) != a.attrs.get("Data Date"))
+        if moved:
+            rows.append((a.name, "ras_status", NOTE, "geometry edited since that run"))
+        elif not geom_io.same_tables(a, run.path):
+            rows.append((a.name, "ras_status", NOTE, "tables differ from the ones in that run"))
+    return rows
+
+
+def inputs(geom):
+    rows = []
+    for a in geom.areas:
+        if a.data[geom_io.TABLES[0]] is None and a.data[geom_io.TABLES[2]] is None:
+            continue
+        for what, (name_key, date_key) in FILES.items():
+            name, saved = a.attrs.get(name_key), geom_io.parse_date(a.attrs.get(date_key))
+            if name and saved:
+                rows.append((a.name, "inputs", *_file_date(what, input_path(geom, what, name), saved)))
+        for saved_key, now_key in SETTINGS.items():
+            x, y = a.attrs.get(saved_key), a.settings.get(now_key)
+            if x is None or y is None:
+                continue
+            same = abs(float(x) - float(y)) < 1e-6
+            rows.append((a.name, "inputs", OK if same else FAIL,
+                         f"{saved_key}: {float(x):g} in tables, {float(y):g} now"))
+    for s in geom.structures:
+        if s.table is not None:
+            x = s.table.get("Edited Date/Time")
+            rows.append((s.name, "inputs", OK if x == s.edited else FAIL,
+                         f"structure edited {s.edited}, table made from {x}"))
+    return rows
+
+
+def _file_date(what, path, saved):
+    if not path.is_file():
+        return FAIL, f"{what} file not found: {path}"
+    now = datetime.fromtimestamp(path.stat().st_mtime)
+    same = abs((now - saved).total_seconds()) <= DATE_TOL_S
+    return OK if same else FAIL, f"{what} dated {saved:%d %b %Y %H:%M:%S} in tables, {now:%d %b %Y %H:%M:%S} now"
+
+
+CHECKS = {"exists": exists, "ras_status": ras_status, "inputs": inputs}
+
+
+def run(geom, names):
+    unknown = [n for n in names if n not in CHECKS]
+    if unknown:
+        raise SystemExit(f"Unknown checks {unknown}; choose from {list(CHECKS)}")
+    return mesh(geom) + [r for n in names for r in CHECKS[n](geom)]
+
+
+def verdict(area, rows, names):
+    """One status per 2D area, from the checks that were run."""
+    mine = [r for r in rows if r[0] == area.name]
+    failed = {r[1] for r in mine if r[2] == FAIL}
+    if "mesh" in failed:
+        return "MESH OUT OF DATE"
+    if "exists" in failed:
+        return "INCOMPLETE"
+    if "inputs" in failed:
+        return "INPUTS CHANGED"
+    ras = [r for r in mine if r[1] == "ras_status"]
+    if "ras_status" not in names:
+        return "RAS STATUS NOT CHECKED"
+    if ras and all(r[2] == OK for r in ras):
+        return "CURRENT"
+    if any(r[2] == OK for r in ras):
+        return "CHANGED SINCE LAST RAS CHECK"
+    return "NOT CONFIRMED BY RAS"
