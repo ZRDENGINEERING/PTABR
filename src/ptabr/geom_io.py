@@ -404,6 +404,15 @@ def plan_run(geom, plan):
         return _plan_run(f, p, geom)
 
 
+def messages(path):
+    """Compute messages of a results file, also of a run that stopped early."""
+    if not path.is_file():
+        return ""
+    with open_hdf(path) as f:
+        msg = f.get("Results/Summary/Compute Messages (text)")
+        return text(np.ravel(msg[()])[0]) if msg is not None else ""
+
+
 def _plan_run(f, p, geom):
     info, msg = f.get("Plan Data/Plan Information"), f.get("Results/Summary/Compute Messages (text)")
     if info is None or msg is None or AREAS not in f:

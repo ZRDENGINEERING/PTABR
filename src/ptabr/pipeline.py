@@ -232,7 +232,8 @@ def run_ras(s, paths, geom):
         raise SystemExit(f"HEC-RAS did not build the mesh. {e}\n  {_data_errors(paths, plan, started)}")
     result = geom_io.plan_run(after, plan)
     if result is None or result.started < started.replace(microsecond=0) or not ras.finished(result.messages):
-        tail = "\n  ".join(x for x in (result.messages.splitlines()[-25:] if result else ()) if x.strip())
+        said = result.messages if result else geom_io.messages(paths.prj.with_suffix(f".{plan}.hdf"))
+        tail = "\n  ".join(x for x in said.splitlines()[-25:] if x.strip())
         raise SystemExit(f"{plan} did not finish in HEC-RAS after {took:.0f} s\n  {tail}\n  "
                          + _data_errors(paths, plan, started))
     said = ras.outcome(result.messages)
