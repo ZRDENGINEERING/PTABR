@@ -5,7 +5,12 @@ to build, and a small edit can mean building all of them again. PTABR finds the 
 faces that changed, computes only their tables, keeps the rest, and saves them to the geometry
 file so the full HEC-RAS run can skip that step.
 
-`compute` and `save` add their times to `timings.csv` in the output folder.
+`run` does the whole job for one plan: it saves the tables PTABR can make, starts your installed
+HEC-RAS on that plan only, and reports whether HEC-RAS kept the tables. HEC-RAS builds what PTABR
+does not: first tables, changes that affect the whole area, and new or edited structures. A plan
+whose results are up to date is not run again.
+
+`compute` and `save` add their times to `timings.csv` in the output folder, `run` to `runs.csv`.
 
 # HEC-RAS
 

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .geom_io import LetRas
 from .mesh import Shapes
 
 PARALLEL_OVER = 4000     # cells plus faces; smaller jobs finish sooner in one process
@@ -46,7 +47,7 @@ class Computed:
 def compute(area, change, terrain, land=None):
     """New tables for every cell and face that is not labelled unchanged."""
     if area.settings.get("Multiple Face Mann n") or area.settings.get("Composite LC"):
-        raise SystemExit(f"{area.name}: several Manning's n values per face are not supported yet")
+        raise LetRas(f"{area.name}: several Manning's n values per face are not supported yet")
     shapes, out = Shapes(area), Computed(pixel=terrain.pixel)
     todo = _in_order(shapes, np.flatnonzero(change.cells != "unchanged"),
                      np.flatnonzero(change.faces != "unchanged"))

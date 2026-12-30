@@ -1,4 +1,4 @@
-"""All geometry file (HDF) access. Only write_tables changes a file.
+"""All geometry file (HDF) access. Only write_tables, write_structures and clear_tables change a file.
 
 Layout learned from the model files themselves:
   Geometry/2D Flow Areas/<area>/Cells Volume Elevation Info    start, count per cell
@@ -35,6 +35,10 @@ RELATED = ("FacePoints Elevation", "Faces Low Elevation Centroid", "Faces Profil
 MESH_FIELDS = ("Cell Average Size", "Cell Maximum Index", "Cell Maximum Size", "Cell Minimum Size", "Data Date",
                "Extents", "Min Face Length Ratio", "Version")
 COMPUTED = "Property Tables Last Computed"
+
+
+class LetRas(SystemExit):
+    """PTABR cannot make these tables, but HEC-RAS can. The run command then leaves them to it."""
 
 
 @dataclass
@@ -227,7 +231,7 @@ def terrain_changes(geom):
         for name, g in f.get("Modifications", {}).items():
             kind = next((k for k in ("Polyline", "Polygon") if k + " Points" in g), None)
             if kind is None or "Attributes" not in g:
-                raise SystemExit(f"Terrain modification {name}: this type is not supported yet")
+                raise LetRas(f"Terrain modification {name}: this type is not supported yet")
             pts = g[kind + " Points"][()]
             for k, (row, (start, count)) in enumerate(zip(g["Attributes"][()], g[kind + " Info"][()][:, :2])):
                 p = pts[start:start + count, :2]
@@ -274,7 +278,7 @@ def read_land_cover(geom, name):
             base = column(1)
             for k, (start, count, _, parts) in enumerate(g["Polygon Info"][()] if "Polygon Info" in g else ()):
                 if parts != 1:
-                    raise SystemExit("Manning's n calibration regions with several parts are not supported yet")
+                    raise LetRas("Manning's n calibration regions with several parts are not supported yet")
                 regions.append((shapely.Polygon(g["Polygon Points"][start:start + count]), column(2 + k)))
     return path.with_suffix(".tif"), names, layer, base, regions
 
@@ -308,7 +312,7 @@ def mesh_current(area):
 def require_current_mesh(geom):
     for a in geom.areas:
         if mesh_current(a) is False:
-            raise SystemExit(f"{geom.path.name}, {a.name}: the mesh and its points have different times "
+            raise LetRas(f"{geom.path.name}, {a.name}: the mesh and its points have different times "
                              f"(points {a.points_time}, mesh {a.attrs.get('Data Date')}). "
                              f"HEC-RAS would rebuild the mesh. Regenerate it in RAS Mapper, save, and rerun.")
 
@@ -385,16 +389,30 @@ def latest_run(geom):
             skipped.append(p.name)
             continue
         with f:
-            info, msg = f.get("Plan Data/Plan Information"), f.get("Results/Summary/Compute Messages (text)")
-            if info is None or msg is None or AREAS not in f:
-                continue
-            if text(info.attrs.get("Geometry Filename", b"")) != geom.path.name[:-4]:
-                continue
-            m = text(np.ravel(msg[()])[0])
-            runs.append(PlanRun(p, _started(m), m, _attrs(f["Geometry"]).get("Geometry Time"),
-                                {k: _attrs(v).get("Data Date") for k, v in f[AREAS].items()
-                                 if isinstance(v, h5py.Group)}))
+            run = _plan_run(f, p, geom)
+            if run:
+                runs.append(run)
     return max(runs, key=lambda r: r.started, default=None), skipped
+
+
+def plan_run(geom, plan):
+    """Results of one plan made with this geometry, or None."""
+    p = geom.path.with_name(f"{geom.path.name.split('.g')[0]}.{plan}.hdf")
+    if not p.is_file():
+        return None
+    with open_hdf(p) as f:
+        return _plan_run(f, p, geom)
+
+
+def _plan_run(f, p, geom):
+    info, msg = f.get("Plan Data/Plan Information"), f.get("Results/Summary/Compute Messages (text)")
+    if info is None or msg is None or AREAS not in f:
+        return None
+    if text(info.attrs.get("Geometry Filename", b"")) != geom.path.name[:-4]:
+        return None
+    m = text(np.ravel(msg[()])[0])
+    return PlanRun(p, _started(m), m, _attrs(f["Geometry"]).get("Geometry Time"),
+                   {k: _attrs(v).get("Data Date") for k, v in f[AREAS].items() if isinstance(v, h5py.Group)})
 
 
 def _started(messages):
@@ -426,7 +444,7 @@ def read_related(path, name):
         a = f[AREAS][name]
         gone = [k for k in RELATED if k not in a]
         if gone or COMPUTED not in a.attrs:
-            raise SystemExit(f"{path.name}, {name}: tables are incomplete ({', '.join(gone) or COMPUTED})")
+            raise LetRas(f"{path.name}, {name}: tables are incomplete ({', '.join(gone) or COMPUTED})")
         return {k: a[k][()] for k in RELATED}
 
 
@@ -479,6 +497,18 @@ def write_structures(path, base_path, names):
         for k, raw in _raw_attrs(old).items():
             if k not in new.attrs:
                 _write_raw(new, k, raw)
+
+
+def clear_tables(path, name):
+    """Remove the tables of one 2D area so HEC-RAS builds them all. For tables that were cut
+    short: it can take those as current and then stop with an error."""
+    with h5py.File(path, "r+") as f:
+        a = f[AREAS][name]
+        for k in list(a.attrs):
+            if k not in MESH_FIELDS:
+                del a.attrs[k]
+        for k in {*TABLES, *PER_ITEM, *RELATED} & set(a):
+            del a[k]
 
 
 def _write_chunks(d, v):

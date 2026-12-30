@@ -8,6 +8,7 @@ import numpy as np
 import shapely
 
 from . import geom_io
+from .geom_io import LetRas
 from .terrain import Raster
 
 
@@ -26,7 +27,7 @@ class LandCover:
         for poly, values in self.regions:
             inside = shapely.contains_xy(poly, xy[:, 0], xy[:, 1])
             if (inside & taken).any():
-                raise SystemExit("Manning's n calibration regions overlap at changed cells or faces; not supported yet")
+                raise LetRas("Manning's n calibration regions overlap at changed cells or faces; not supported yet")
             taken |= inside
             n = self._look_up(ids, values)
             out = np.where(inside & np.isfinite(n), n, out)

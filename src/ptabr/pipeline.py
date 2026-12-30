@@ -1,5 +1,5 @@
-"""Commands: read, summary, check, changes, compute, save, and all (every step but save).
-compute and save add a row to timings.csv in the output folder."""
+"""Commands: read, summary, check, changes, compute, save, run, and all (every step but save
+and run). compute and save add a row to timings.csv in the output folder, run to runs.csv."""
 
 import csv
 import sys
@@ -8,7 +8,8 @@ from time import perf_counter
 
 import numpy as np
 
-from . import assemble, cfg, changes as chg, checks, geom_io, landcover, mesh, report, tables_2d, terrain
+from . import assemble, cfg, changes as chg, checks, geom_io, landcover, mesh, ras, report, tables_2d, terrain
+from .geom_io import LetRas
 
 
 def _book(paths, geom):
@@ -50,21 +51,26 @@ def check(s, paths, geom):
     print(f"  {book}")
 
 
-def _log_time(paths, geom, base, command, done, marks):
-    """marks: perf_counter at the start, after compare, after compute and at the end."""
-    log = paths.out_dir / "timings.csv"
+def _add_row(log, row):
     log.parent.mkdir(parents=True, exist_ok=True)
     new = not log.is_file()
-    compare, work, finish = np.diff(marks)
     with open(log, "a", newline="") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["time", "geometry", "base", "command", "cells", "faces", "cells computed", "faces computed",
-                        "read and compare s", "compute s", "write s", "total s"])
-        w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), geom.path.name, base.path.name, command,
-                    sum(a.n_cells for a in geom.areas), sum(a.n_faces for a in geom.areas),
-                    sum(len(c.cells) for c in done.values()), sum(len(c.faces) for c in done.values()),
-                    *(round(x, 1) for x in (compare, work, finish, marks[-1] - marks[0]))])
+            w.writerow(["time", *row])
+        w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), *row.values()])
+
+
+def _log_time(paths, geom, base, command, done, marks):
+    """marks: perf_counter at the start, after compare, after compute and at the end."""
+    compare, work, finish = np.diff(marks)
+    _add_row(paths.out_dir / "timings.csv", {
+        "geometry": geom.path.name, "base": base.path.name, "command": command,
+        "cells": sum(a.n_cells for a in geom.areas), "faces": sum(a.n_faces for a in geom.areas),
+        "cells computed": sum(len(c.cells) for c in done.values()),
+        "faces computed": sum(len(c.faces) for c in done.values()),
+        "read and compare s": round(compare, 1), "compute s": round(work, 1), "write s": round(finish, 1),
+        "total s": round(marks[-1] - marks[0], 1)})
     print(f"  Time: read and compare {compare:.1f} s, compute {work:.1f} s, write {finish:.1f} s, "
           f"total {marks[-1] - marks[0]:.1f} s")
 
@@ -72,7 +78,7 @@ def _log_time(paths, geom, base, command, done, marks):
 def _changed(s, paths, geom):
     """Base geometry, and what changed from it in each 2D area."""
     if not s.get("BASE"):
-        raise SystemExit("Set BASE to the geometry to compare with, e.g. \"g01\"")
+        raise LetRas("Set BASE to the geometry to compare with, e.g. \"g01\"")
     base = geom_io.read_geometry(geom_io.geometry_path(paths.prj, s["BASE"]))
     geom_io.require_current_mesh(geom)
     geom_io.require_current_mesh(base)
@@ -99,7 +105,7 @@ def _compute(geom, found):
         touched = terrain.not_applied(geom, mesh.Shapes(a), np.flatnonzero(c.cells != "unchanged").tolist(),
                                       np.flatnonzero(c.faces != "unchanged").tolist())
         if touched:
-            raise SystemExit(f"{a.name}: changed cells or faces touch terrain modifications PTABR does not apply "
+            raise LetRas(f"{a.name}: changed cells or faces touch terrain modifications PTABR does not apply "
                              f"({'; '.join(touched)}). Let the model software compute this geometry.")
     done = {a.name: tables_2d.compute(a, found[a.name], ground, landcover.for_area(geom, a)) for a in geom.areas}
     print(f"  {sum(len(c.cells) for c in done.values()):,} cells and "
@@ -141,12 +147,12 @@ def save(s, paths, geom):
     marks = [perf_counter() - geom.read_s]
     base, found = _changed(s, paths, geom)
     if base.path == geom.path:
-        raise SystemExit("BASE and GEOM are the same geometry; nothing saved")
+        raise LetRas("BASE and GEOM are the same geometry; nothing saved")
     why = [r for c in found.values() for r in c.reasons]
     olds = {b.name: b for b in base.areas}
     why += [f"{b.name}: base tables are incomplete" for b in base.areas if not (b.cell_ok.all() and b.face_ok.all())]
     if why:
-        raise SystemExit("Not saved, because the base tables were made from different inputs:\n  " + "\n  ".join(why))
+        raise LetRas("Not saved, because the base tables were made from different inputs:\n  " + "\n  ".join(why))
     marks.append(perf_counter())
     done = _compute(geom, found)
     marks.append(perf_counter())
@@ -179,8 +185,66 @@ def _save_structures(geom, base, base_name):
     return not diff and len(was) == len(geom.structures)
 
 
+def _tables_ready(geom):
+    return all(a.cell_ok.all() and a.face_ok.all() and geom_io.mesh_current(a) for a in geom.areas) and not any(
+        r[2] == checks.FAIL for r in checks.inputs(geom) if r[0] in {a.name for a in geom.areas})
+
+
+def _up_to_date(paths, geom, plan):
+    """True if the plan's saved results finished and nothing they were made from has changed."""
+    last = geom_io.plan_run(geom, plan)
+    if last is None or not ras.finished(last.messages) or last.geom_time != geom.attrs.get("Geometry Time"):
+        return False
+    texts = [geom.path.with_suffix(""), paths.prj.with_suffix("." + plan), ras.flow_file(paths.prj, plan)]
+    return (all(p.is_file() and datetime.fromtimestamp(p.stat().st_mtime) <= last.started for p in texts)
+            and _tables_ready(geom) and all(geom_io.same_tables(a, last.path) for a in geom.areas))
+
+
+def run_ras(s, paths, geom):
+    """Fill in the tables with PTABR where it can, then compute the geometry's plan in HEC-RAS,
+    which builds whatever is still missing. Only that plan runs."""
+    exe = ras.find_exe(s.get("RAS_EXE"))
+    plan = ras.pick_plan(paths.prj, geom.path.name[:-4].rsplit(".", 1)[1], s.get("PLAN"))
+    if _up_to_date(paths, geom, plan) and not s.get("RERUN"):
+        print(f"  {plan}: results are up to date, not run. Set RERUN = True to run it anyway.")
+        return
+    found = ras.running()
+    if found:
+        raise SystemExit(f"HEC-RAS is open ({', '.join(found)}). Close it and rerun.")
+    if not _tables_ready(geom):
+        try:
+            save(s, paths, geom)
+        except LetRas as e:
+            print(f"  Tables left to HEC-RAS. {e}")
+            for a in geom.areas:
+                if not (a.cell_ok.all() and a.face_ok.all()):
+                    geom_io.clear_tables(geom.path, a.name)
+    before = geom_io.read_geometry(geom.path)
+    print(f"  HEC-RAS is computing {plan}", flush=True)
+    started = datetime.now()
+    took = ras.run_plan(exe, paths.prj, plan)
+    after = geom_io.read_geometry(geom.path)
+    result = geom_io.plan_run(after, plan)
+    if result is None or result.started < started.replace(microsecond=0) or not ras.finished(result.messages):
+        tail = "\n  ".join(x for x in (result.messages.splitlines()[-25:] if result else ()) if x.strip())
+        raise SystemExit(f"{plan} did not finish in HEC-RAS after {took:.0f} s\n  {tail}")
+    said = ras.outcome(result.messages)
+    kept = all(np.array_equal(a.data[k], b.data[k], equal_nan=True) if a.data[k] is not None else False
+               for a, b in zip(before.areas, after.areas) for k in geom_io.TABLES)
+    if kept:
+        print("  HEC-RAS kept the mesh tables")
+    else:
+        print("  HEC-RAS built mesh tables:\n    " + "\n    ".join(said["tables"]))
+    print(f"  Time: tables {said['table s']} s, simulation {said['simulation']}, whole run {took:.0f} s; "
+          f"volume error {said['volume error %']}%\n  {result.path}")
+    _add_row(paths.out_dir / "runs.csv", {
+        "plan": plan, "geometry": geom.path.name, "mesh tables": "kept" if kept else "built by HEC-RAS",
+        "HEC-RAS tables s": said["table s"], "simulation": said["simulation"], "whole run s": round(took, 1),
+        "volume error %": said["volume error %"]})
+
+
 COMMANDS = {"read": [read], "summary": [summary], "check": [check], "changes": [changes],
-            "compute": [compute], "save": [save]}
+            "compute": [compute], "save": [save], "run": [run_ras]}
 
 
 def run(s):

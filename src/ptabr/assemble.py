@@ -3,6 +3,7 @@ changed ones from tables_2d. No file access here; geom_io.write_tables does the 
 import numpy as np
 
 from .changes import MATCH_DIGITS
+from .geom_io import LetRas
 from .tables_2d import CELL, FACE
 
 PROFILE = "Faces Profile"
@@ -15,7 +16,7 @@ def arrays(area, old, old_extra, change, done):
                                              ("faces", change.faces, change.face_was, done.faces))
                if any(i not in new for i in np.flatnonzero(labels != "unchanged").tolist())]
     if missing or done.no_terrain:
-        raise SystemExit(f"{area.name}: not every changed {' or '.join(missing) or 'item'} could be computed; "
+        raise LetRas(f"{area.name}: not every changed {' or '.join(missing) or 'item'} could be computed; "
                          f"nothing saved")
     n_all = len(area.data["Cells FacePoint Indexes"])       # with boundary cells
     n, m = area.n_cells, area.n_faces
@@ -91,5 +92,5 @@ def _point_elevations(area, old, old_z, done):
             if np.isnan(z[p]):
                 z[p] = e
     if np.isnan(z).any():
-        raise SystemExit(f"{area.name}: {int(np.isnan(z).sum())} face points have no elevation; nothing saved")
+        raise LetRas(f"{area.name}: {int(np.isnan(z).sum())} face points have no elevation; nothing saved")
     return z

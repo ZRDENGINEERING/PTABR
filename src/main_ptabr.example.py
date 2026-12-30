@@ -1,11 +1,15 @@
 """F5 entry point: paths and settings only. Copy to main_ptabr.py and edit the copy.
-Command (launch.json arg): read, summary, check, changes, compute, save, all.
-save writes tables into GEOM; the others only read the model."""
+Command (launch.json arg): read, summary, check, changes, compute, save, run, all.
+save writes tables into GEOM; run does that and then computes one plan in HEC-RAS; the others
+only read the model."""
 from ptabr.pipeline import run
 
 RAS_PRJ = r"C:\path\to\model.prj"   # None = find the model through the project config
 GEOM = None             # e.g. "g01"; None = the current plan's geometry
 BASE = None             # geometry that changes and compute compare with, e.g. "g02"
+PLAN = None             # plan for run, e.g. "p02"; None = the one plan that uses GEOM
+RERUN = False           # True = run the plan even if its results are up to date
+RAS_EXE = None          # None = newest HEC-RAS installed in the usual folder
 OUT_DIR = None          # None = PTABR folder beside the model
 GPKG = None             # None = <OUT_DIR default>\ptabr.gpkg, or the project .gpkg with the project config
 

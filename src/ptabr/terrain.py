@@ -10,6 +10,7 @@ import shapely
 from rasterio.windows import Window
 
 from . import geom_io
+from .geom_io import LetRas
 
 
 TILE = 1024         # pixels; the raster is read and kept in square tiles of this size
@@ -21,7 +22,7 @@ class Raster:
         self.src = rasterio.open(path)
         t = self.src.transform
         if t.b or t.d:
-            raise SystemExit(f"Rotated terrain rasters are not supported: {path}")
+            raise LetRas(f"Rotated terrain rasters are not supported: {path}")
         self.tiles = {}
         self.x0, self.y0, self.dx, self.dy = t.c, t.f, t.a, t.e     # dy is negative
 
