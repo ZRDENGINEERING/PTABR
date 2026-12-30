@@ -4,6 +4,8 @@ Method from HEC's published 2D Modeling User's Manual (CPD-68A):
   ch. 1 and 3   cell volume curve from the detailed terrain inside the cell
   ch. 3         each face treated like a cross section: area, wetted perimeter, n
   ch. 3         meaning of the filter tolerances and the conveyance ratio
+  mesh page     Cell Minimum Area Fraction x cell area = least wet area at the cell's lowest
+                elevation; with less, the computed water level runs away (tested)
 What the manual leaves open is decided here, not copied from the software:
   - pixels are flat for volumes; ground is interpolated between pixel centers for faces
   - points are dropped with the Douglas-Peucker method (Douglas and Peucker, 1973); a
@@ -11,8 +13,7 @@ What the manual leaves open is decided here, not copied from the software:
   - no wall is added to the wetted perimeter at the ends of a face
   - conveyance points stop being added when they are closer than a quarter of the laminar
     depth: closer ones add many rows and hardly any accuracy
-  - a cell is wet over at least one terrain pixel from its lowest point up (applied in
-    assemble); a sliver of a pixel at the bottom makes the computed water level run away
+  - no cell is wet over less than one terrain pixel (applied in assemble with the next rule)
   - every table covers at least the laminar (sheet flow) depth, so flat ground has one too
 """
 

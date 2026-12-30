@@ -41,6 +41,7 @@ class LandCover:
 
 
 def for_area(geom, area):
-    """The area's land cover, or None if it uses one n."""
-    name = area.attrs.get("Land Cover Filename")
+    """The area's land cover, or None if it uses one n. A mesh without tables does not name
+    its land cover yet; the geometry does."""
+    name = area.attrs.get("Land Cover Filename") or geom.attrs.get("Land Cover Filename")
     return LandCover(*geom_io.read_land_cover(geom, name)) if name else None

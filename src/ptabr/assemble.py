@@ -39,11 +39,12 @@ def arrays(area, old, old_extra, change, done):
     size = old.data["Cells Surface Area"]
     size = np.array([done.areas[i] if i in done.areas else size[w] for i, w in enumerate(change.cell_was.tolist())],
                     np.float32)
+    least = np.maximum(done.pixel, float(area.settings.get("Cell Min Area Fraction") or 0) * size)
     lowered = np.flatnonzero(lowest < first).tolist()
     for i in sorted({*lowered, *done.cells}):
         t = rows[info[i, 0]:info[i].sum()]
         t[0, 0] = lowest[i]
-        t[:, 1] = np.maximum(t[:, 1], min(done.pixel, size[i]) * (t[:, 0] - lowest[i]))    # no sliver at the bottom
+        t[:, 1] = np.maximum(t[:, 1], min(least[i], size[i]) * (t[:, 0] - lowest[i]))    # no sliver at the bottom
     out[CELL + " Info"], out[CELL + " Values"] = info, rows
     out["Cells Minimum Elevation"] = _fill(lowest, n_all, np.nan)
     out["Cells Surface Area"] = _fill(size, n_all, 0)
