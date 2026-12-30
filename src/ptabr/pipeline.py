@@ -1,5 +1,8 @@
-"""Commands: read, summary, check, changes, compute, save, and all (every step but save)."""
+"""Commands: read, summary, check, changes, compute, save, and all (every step but save).
+compute and save add a row to timings.csv in the output folder."""
+import csv
 import sys
+from datetime import datetime
 from time import perf_counter
 
 import numpy as np
@@ -46,6 +49,25 @@ def check(s, paths, geom):
     print(f"  {book}")
 
 
+def _log_time(paths, geom, base, command, done, marks):
+    """marks: perf_counter at the start, after compare, after compute and at the end."""
+    log = paths.out_dir / "timings.csv"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    new = not log.is_file()
+    compare, work, finish = np.diff(marks)
+    with open(log, "a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["time", "geometry", "base", "command", "cells", "faces", "cells computed", "faces computed",
+                        "read and compare s", "compute s", "write s", "total s"])
+        w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), geom.path.name, base.path.name, command,
+                    sum(a.n_cells for a in geom.areas), sum(a.n_faces for a in geom.areas),
+                    sum(len(c.cells) for c in done.values()), sum(len(c.faces) for c in done.values()),
+                    *(round(x, 1) for x in (compare, work, finish, marks[-1] - marks[0]))])
+    print(f"  Time: read and compare {compare:.1f} s, compute {work:.1f} s, write {finish:.1f} s, "
+          f"total {marks[-1] - marks[0]:.1f} s")
+
+
 def _changed(s, paths, geom):
     """Base geometry, and what changed from it in each 2D area."""
     if not s.get("BASE"):
@@ -70,7 +92,6 @@ def changes(s, paths, geom):
 
 
 def _compute(geom, found):
-    t = perf_counter()
     ground = terrain.for_geometry(geom)
     for a in geom.areas:
         c = found[a.name]
@@ -81,15 +102,18 @@ def _compute(geom, found):
                              f"({'; '.join(touched)}). Let the model software compute this geometry.")
     done = {a.name: tables_2d.compute(a, found[a.name], ground, landcover.for_area(geom, a)) for a in geom.areas}
     print(f"  {sum(len(c.cells) for c in done.values()):,} cells and "
-          f"{sum(len(c.faces) for c in done.values()):,} faces computed in {perf_counter() - t:.1f} s")
+          f"{sum(len(c.faces) for c in done.values()):,} faces computed")
     return done
 
 
 def compute(s, paths, geom):
     """Tables for the changed cells and faces, compared with the ones in the geometry file.
     Nothing is saved to the model."""
-    _, found = _changed(s, paths, geom)
+    marks = [perf_counter() - geom.read_s]
+    base, found = _changed(s, paths, geom)
+    marks.append(perf_counter())
     done = _compute(geom, found)
+    marks.append(perf_counter())
     over = s.get("LIST_OVER", 0.01)
     sheets = report.computed_sheets(geom, found, done, s["ROUND"], over)
     book = _book(paths, geom)
@@ -107,11 +131,13 @@ def compute(s, paths, geom):
     if missing:
         print(f"  No terrain under {missing:,} cells or faces")
     print(f"  {book}")
+    _log_time(paths, geom, base, "compute", done, marks + [perf_counter()])
 
 
 def save(s, paths, geom):
     """Compute the changed tables, add the unchanged ones from the base, and write them into
     the geometry file, marked current. Stops before writing if an input differs."""
+    marks = [perf_counter() - geom.read_s]
     base, found = _changed(s, paths, geom)
     if base.path == geom.path:
         raise SystemExit("BASE and GEOM are the same geometry; nothing saved")
@@ -120,7 +146,9 @@ def save(s, paths, geom):
     why += [f"{b.name}: base tables are incomplete" for b in base.areas if not (b.cell_ok.all() and b.face_ok.all())]
     if why:
         raise SystemExit("Not saved, because the base tables were made from different inputs:\n  " + "\n  ".join(why))
+    marks.append(perf_counter())
     done = _compute(geom, found)
+    marks.append(perf_counter())
     ready = {a.name: assemble.arrays(a, olds[a.name], geom_io.read_related(base.path, a.name),
                                      found[a.name], done[a.name]) for a in geom.areas}
     kept = _save_structures(geom, base, s["BASE"])
@@ -130,21 +158,28 @@ def save(s, paths, geom):
         print(f"  {name}: saved {int((c.cells == 'unchanged').sum()):,} cells and "
               f"{int((c.faces == 'unchanged').sum()):,} faces from {s['BASE']}, the rest computed")
     print(f"  {geom.path}")
+    _log_time(paths, geom, base, "save", done, marks + [perf_counter()])
 
 
 def _save_structures(geom, base, base_name):
-    """Structure tables do not depend on the mesh, so they are kept when no structure changed.
-    New or edited structures are left to the model software. True if no structure changed."""
+    """Structure tables do not depend on the mesh, so they are kept. An edited structure's old
+    table carries its old edit date, so HEC-RAS sees that and recomputes that one only. None are
+    kept if a structure is new, removed or changed without a new edit date.
+    True if no structure changed."""
     diff = [f"{name} {w}" for name, w in chg.structures(geom, base)]
-    diff += [f"{x.name} removed" for x in base.structures if x.name not in {y.name for y in geom.structures}]
-    if diff:
+    was = [(x.name, x.edited) for x in base.structures]
+    now = [(x.name, x.edited) for x in geom.structures]
+    dated = {n for (n, a), (_, b) in zip(was, now) if a != b}
+    if [n for n, _ in was] != [n for n, _ in now] or len(dated) != len(diff):
+        diff += [f"{n} removed" for n, _ in was if n not in dict(now)]
         print(f"  Structure tables not copied, HEC-RAS has to compute them: {', '.join(diff)}")
         return False
     n = sum(x.table is not None for x in base.structures)
     if n:
         geom_io.write_structures(geom.path, base.path)
-        print(f"  {n} structure tables copied from {base_name}")
-    return True
+        print(f"  {n} structure tables copied from {base_name}"
+              + (f"; HEC-RAS will recompute the edited ones: {', '.join(sorted(dated))}" if diff else ""))
+    return not diff
 
 
 COMMANDS = {"read": [read], "summary": [summary], "check": [check], "changes": [changes],
@@ -156,7 +191,9 @@ def run(s):
     if cmd != "all" and cmd not in COMMANDS:
         raise SystemExit(f"Unknown command {cmd}; choose from {', '.join(COMMANDS)}, all")
     paths = cfg.resolve(s)
+    t = perf_counter()
     geom = geom_io.read_geometry(geom_io.geometry_path(paths.prj, s.get("GEOM")))
+    geom.read_s = perf_counter() - t
     steps = COMMANDS.get(cmd) or [read, summary, check] + ([changes, compute] if s.get("BASE") else [])
     for step in steps:
         step(s, paths, geom)

@@ -64,6 +64,7 @@ class Geometry:
     attrs: dict
     areas: list = field(default_factory=list)
     structures: list = field(default_factory=list)
+    read_s: float = 0.0     # seconds it took to read
 
 
 @dataclass
