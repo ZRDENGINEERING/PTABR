@@ -202,11 +202,13 @@ def _up_to_date(paths, geom, plan):
 
 def run_ras(s, paths, geom):
     """Fill in the tables with PTABR where it can, then compute the geometry's plan in HEC-RAS,
-    which builds whatever is still missing. Only that plan runs."""
+    which builds whatever is still missing. Only that plan runs. The base's finished results
+    are not run again."""
     exe = ras.find_exe(s.get("RAS_EXE"))
-    plan = ras.pick_plan(paths.prj, geom.path.name[:-4].rsplit(".", 1)[1], s.get("PLAN"))
-    if _up_to_date(paths, geom, plan) and not s.get("RERUN"):
-        print(f"  {plan}: results are up to date, not run. Set RERUN = True to run it anyway.")
+    geom_id = geom.path.name[:-4].rsplit(".", 1)[1]
+    plan = ras.pick_plan(paths.prj, geom_id, s.get("PLAN"))
+    if s.get("BASE") == geom_id and _up_to_date(paths, geom, plan) and not s.get("RERUN"):
+        print(f"  {plan} is the base and its results are up to date, not run. Set RERUN = True to run it anyway.")
         return
     found = ras.running()
     if found:

@@ -8,7 +8,7 @@ RAS_PRJ = r"C:\path\to\model.prj"   # None = find the model through the project 
 GEOM = None             # e.g. "g01"; None = the current plan's geometry
 BASE = None             # geometry that changes and compute compare with, e.g. "g02"
 PLAN = None             # plan for run, e.g. "p02"; None = the one plan that uses GEOM
-RERUN = False           # True = run the plan even if its results are up to date
+RERUN = False           # True = run BASE again even if its results are up to date
 RAS_EXE = None          # None = newest HEC-RAS installed in the usual folder
 OUT_DIR = None          # None = PTABR folder beside the model
 GPKG = None             # None = <OUT_DIR default>\ptabr.gpkg, or the project .gpkg with the project config
