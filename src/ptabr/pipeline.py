@@ -123,9 +123,9 @@ def save(s, paths, geom):
     done = _compute(geom, found)
     ready = {a.name: assemble.arrays(a, olds[a.name], geom_io.read_related(base.path, a.name),
                                      found[a.name], done[a.name]) for a in geom.areas}
-    _save_structures(geom, base, s["BASE"])
+    kept = _save_structures(geom, base, s["BASE"])
     for name, arrays in ready.items():
-        geom_io.write_tables(geom.path, name, base.path, arrays)
+        geom_io.write_tables(geom.path, name, base.path, arrays, () if kept else ("Connection Profile Hash",))
         c = found[name]
         print(f"  {name}: saved {int((c.cells == 'unchanged').sum()):,} cells and "
               f"{int((c.faces == 'unchanged').sum()):,} faces from {s['BASE']}, the rest computed")
@@ -134,17 +134,17 @@ def save(s, paths, geom):
 
 def _save_structures(geom, base, base_name):
     """Structure tables do not depend on the mesh, so they are kept when no structure changed.
-    New or edited structures are left to the model software."""
-    n = sum(x.table is not None for x in base.structures)
-    if not n:
-        return
+    New or edited structures are left to the model software. True if no structure changed."""
     diff = [f"{name} {w}" for name, w in chg.structures(geom, base)]
     diff += [f"{x.name} removed" for x in base.structures if x.name not in {y.name for y in geom.structures}]
     if diff:
         print(f"  Structure tables not copied, HEC-RAS has to compute them: {', '.join(diff)}")
-        return
-    geom_io.write_structures(geom.path, base.path)
-    print(f"  {n} structure tables copied from {base_name}")
+        return False
+    n = sum(x.table is not None for x in base.structures)
+    if n:
+        geom_io.write_structures(geom.path, base.path)
+        print(f"  {n} structure tables copied from {base_name}")
+    return True
 
 
 COMMANDS = {"read": [read], "summary": [summary], "check": [check], "changes": [changes],

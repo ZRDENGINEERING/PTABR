@@ -36,7 +36,7 @@ def compare(geom, area, base):
     cell_was, face_was = np.full(area.n_cells, -1), np.full(area.n_faces, -1)
     if old is None:
         return AreaChange(cells, faces, cell_was, face_was, ["2D area is not in the base"])
-    reasons = _area_inputs(geom, area, old)
+    reasons = _area_inputs(geom, area, old) + _overrides(geom, base)
     same = "inputs" if reasons else "unchanged"
 
     lines = {k: i for i, k in enumerate(_face_lines(old))}
@@ -98,6 +98,14 @@ def _cell_faces(a, ids):
     info, vals = a.data["Cells Face and Orientation Info"], a.data["Cells Face and Orientation Values"]
     f = ids[vals[:, 0]].tolist()
     return [frozenset(f[s:s + c]) for s, c in info[:a.n_cells].tolist()]
+
+
+def _overrides(geom, base):
+    """Manning's n, infiltration and percent impervious values and regions set in the geometry."""
+    def plain(v):               # the area name is a label added when tables are computed
+        return repr({n: v[n].tolist() for n in v.dtype.names if n != "2D Area Name"} if v.dtype.names else v.tolist())
+    now, was = ({k: plain(v) for k, v in geom_io.land_overrides(g).items()} for g in (geom, base))
+    return [f"{k} differs" for k in sorted(now.keys() | was.keys()) if now.get(k) != was.get(k)]
 
 
 def _area_inputs(geom, area, old):

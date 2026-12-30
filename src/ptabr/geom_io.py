@@ -242,6 +242,18 @@ def terrain_changes(geom):
     return mods, seams
 
 
+def land_overrides(geom):
+    """Every array the geometry holds on Manning's n, infiltration or percent impervious, by
+    name, without the lists of mesh items that the model software rebuilds."""
+    out = {}
+    with open_hdf(geom.path) as f:
+        for group in f["Geometry"]:
+            if any(w in group for w in ("Land Cover", "Infiltration", "Impervious")):
+                f["Geometry"][group].visititems(
+                    lambda n, x, g=group: out.update({f"{g}/{n}": x[()]}) if isinstance(x, h5py.Dataset) else None)
+    return {k: v for k, v in out.items() if k.split("/")[-1] not in ("External Faces", "Internal Cells", "Internal Faces")}
+
+
 def read_land_cover(geom, name):
     """(raster, {value: land cover}, {land cover: layer n}, {land cover: geometry n},
     [(region polygon, {land cover: n})]). name is the path saved in the geometry."""
@@ -413,6 +425,25 @@ def read_related(path, name):
         return {k: a[k][()] for k in RELATED}
 
 
+def _raw_attrs(o):
+    """Attributes with their exact stored type. The model software saves hashes as bit fields;
+    written back as plain integers it takes them for changed inputs."""
+    out = {}
+    for name in o.attrs:
+        a = h5py.h5a.open(o.id, name.encode())
+        value = np.empty(a.shape, a.dtype)
+        a.read(value, mtype=a.get_type())
+        out[name] = (a.get_type(), a.get_space(), value)
+    return out
+
+
+def _write_raw(o, name, raw):
+    kind, space, value = raw
+    if name in o.attrs:
+        del o.attrs[name]
+    h5py.h5a.create(o.id, name.encode(), kind, space).write(value, mtype=kind)
+
+
 def write_structures(path, base_path):
     """Copy all structure tables from the base file, whose structures are the same."""
     try:
@@ -424,22 +455,24 @@ def write_structures(path, base_path):
         if "Property Tables" in new:
             del new["Property Tables"]
         b.copy(old["Property Tables"], new, "Property Tables")
-        for k in old.attrs:
+        for k, raw in _raw_attrs(old).items():
             if k not in new.attrs:
-                new.attrs[k] = old.attrs[k]
+                _write_raw(new, k, raw)
 
 
-def write_tables(path, name, base_path, arrays):
+def write_tables(path, name, base_path, arrays, leave_out=()):
     """Replace the property tables of one 2D area. Layout, dataset attributes and table
-    status fields are taken from the base file, whose tables have the same inputs.
+    status fields are taken from the base file, whose tables have the same inputs. Fields
+    named in leave_out are not written.
 
     The status fields are removed first and written back last, after the file has been read
     back and checked, so a failed save is never marked current."""
     with open_hdf(base_path) as b:
         old = b[AREAS][name]
-        status = {k: v for k, v in old.attrs.items() if k not in MESH_FIELDS}
-        layout = {k: (old[k].dtype, old[k].chunks, dict(old[k].attrs)) for k in arrays}
-    status[COMPUTED] = np.bytes_(datetime.now().strftime("%d%b%Y %H:%M:%S").upper())
+        status = {k: v for k, v in _raw_attrs(old).items() if k not in MESH_FIELDS and k not in leave_out}
+        layout = {k: (old[k].dtype, old[k].chunks, old[k].fillvalue, _raw_attrs(old[k])) for k in arrays}
+    kind, space, was = status[COMPUTED]
+    status[COMPUTED] = kind, space, np.array(datetime.now().strftime("%d%b%Y %H:%M:%S").upper().encode(), was.dtype)
     try:
         f = h5py.File(path, "r+")
     except OSError as e:
@@ -451,13 +484,13 @@ def write_tables(path, name, base_path, arrays):
                 del a.attrs[k]
         f.flush()
         for k, v in arrays.items():
-            dtype, chunks, attrs = layout[k]
+            dtype, chunks, fill, attrs = layout[k]
             if k in a:
                 del a[k]
             d = a.create_dataset(k, data=v.astype(dtype), chunks=chunks, maxshape=(None,) + v.shape[1:],
-                                 compression="gzip", compression_opts=1)
-            for x, y in attrs.items():
-                d.attrs[x] = y
+                                 fillvalue=fill, compression="gzip", compression_opts=1)
+            for x, raw in attrs.items():
+                _write_raw(d, x, raw)
     with h5py.File(path, "r+") as f:
         a = f[AREAS][name]
         bad = [k for k, v in arrays.items() if not np.array_equal(a[k][()], v, equal_nan=True)]
@@ -468,5 +501,5 @@ def write_tables(path, name, base_path, arrays):
         if bad:
             raise SystemExit(f"{path.name}, {name}: saved tables did not read back correctly ({', '.join(bad)}); "
                              f"left unmarked, so they will be recomputed")
-        for k, v in status.items():
-            a.attrs[k] = v
+        for k, raw in status.items():
+            _write_raw(a, k, raw)
