@@ -314,7 +314,7 @@ def require_current_mesh(geom):
         if mesh_current(a) is False:
             raise LetRas(f"{geom.path.name}, {a.name}: the mesh and its points have different times "
                              f"(points {a.points_time}, mesh {a.attrs.get('Data Date')}). "
-                             f"HEC-RAS would rebuild the mesh. Regenerate it in RAS Mapper, save, and rerun.")
+                             f"The run command updates it.")
 
 
 def _read_area(grp, settings):

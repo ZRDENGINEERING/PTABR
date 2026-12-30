@@ -8,7 +8,7 @@ from time import perf_counter
 
 import numpy as np
 
-from . import assemble, cfg, changes as chg, checks, geom_io, landcover, mesh, ras, report, tables_2d, terrain
+from . import assemble, cfg, changes as chg, checks, geom_io, landcover, mesh, ras, remesh, report, tables_2d, terrain
 from .geom_io import LetRas
 
 
@@ -187,8 +187,16 @@ def _up_to_date(paths, geom, plan):
             and _tables_ready(geom) and all(geom_io.same_tables(a, last.path) for a in geom.areas))
 
 
+def _data_errors(paths, plan, started):
+    """What HEC-RAS wrote about errors in the model data during this run."""
+    f = paths.prj.with_suffix(f".{plan}.data_errors.txt")
+    if not f.is_file() or datetime.fromtimestamp(f.stat().st_mtime) < started.replace(microsecond=0):
+        return ""
+    return "\n  ".join(x.rstrip() for x in f.read_text(encoding="latin-1").splitlines() if x.strip())
+
+
 def run_ras(s, paths, geom):
-    """Fill in the tables with PTABR where it can, then compute the geometry's plan in HEC-RAS,
+    """Update the mesh for edited breaklines and points, fill in the tables with PTABR where it can, then compute the geometry's plan in HEC-RAS,
     which builds whatever is still missing. Only that plan runs. The base's finished results
     are not run again."""
     exe = ras.find_exe(s.get("RAS_EXE"))
@@ -200,7 +208,13 @@ def run_ras(s, paths, geom):
     found = ras.running()
     if found:
         raise SystemExit(f"HEC-RAS is open ({', '.join(found)}). Close it and rerun.")
-    if not _tables_ready(geom):
+    if remesh.update(s, paths, geom):
+        t = perf_counter()
+        geom = geom_io.read_geometry(geom.path)
+        geom.read_s = perf_counter() - t
+    if any(geom_io.mesh_current(a) is False for a in geom.areas):
+        print("  HEC-RAS will build the mesh and its tables")
+    elif not _tables_ready(geom):
         try:
             save(s, paths, geom)
         except LetRas as e:
@@ -212,11 +226,15 @@ def run_ras(s, paths, geom):
     print(f"  HEC-RAS is computing {plan}", flush=True)
     started = datetime.now()
     took = ras.run_plan(exe, paths.prj, plan)
-    after = geom_io.read_geometry(geom.path)
+    try:
+        after = geom_io.read_geometry(geom.path)
+    except SystemExit as e:
+        raise SystemExit(f"HEC-RAS did not build the mesh. {e}\n  {_data_errors(paths, plan, started)}")
     result = geom_io.plan_run(after, plan)
     if result is None or result.started < started.replace(microsecond=0) or not ras.finished(result.messages):
         tail = "\n  ".join(x for x in (result.messages.splitlines()[-25:] if result else ()) if x.strip())
-        raise SystemExit(f"{plan} did not finish in HEC-RAS after {took:.0f} s\n  {tail}")
+        raise SystemExit(f"{plan} did not finish in HEC-RAS after {took:.0f} s\n  {tail}\n  "
+                         + _data_errors(paths, plan, started))
     said = ras.outcome(result.messages)
     kept = all(np.array_equal(a.data[k], b.data[k], equal_nan=True) if a.data[k] is not None else False
                for a, b in zip(before.areas, after.areas) for k in geom_io.TABLES)

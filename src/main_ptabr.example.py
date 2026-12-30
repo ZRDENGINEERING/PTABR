@@ -1,6 +1,6 @@
 """F5 entry point: paths and settings only. Copy to main_ptabr.py and edit the copy.
 Command (launch.json arg): read, summary, check, changes, save, run, all.
-run fills in the tables and computes one plan in HEC-RAS. save only fills in the tables.
+run updates the mesh for edited breaklines and points, fills in the tables and computes one plan in HEC-RAS. save only fills in the tables.
 The others only read the model."""
 from ptabr.pipeline import run
 
@@ -9,6 +9,7 @@ GEOM = None             # e.g. "g01"; None = the current plan's geometry
 BASE = None             # geometry to compare with, e.g. "g02"
 PLAN = None             # plan for run, e.g. "p02"; None = the one plan that uses GEOM
 RERUN = False           # True = run BASE again even if its results are up to date
+MESHR_DIR = None        # MESHR's src folder, used by run for mesh edits; None = MESHR beside this repo
 RAS_EXE = None          # None = newest HEC-RAS installed in the usual folder
 OUT_DIR = None          # None = PTABR folder beside the model
 GPKG = None             # None = <OUT_DIR default>\ptabr.gpkg, or the project .gpkg with the project config
