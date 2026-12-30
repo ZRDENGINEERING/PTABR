@@ -1,4 +1,4 @@
-# ptabr
+# PTABR
 
 The purpose of PTABR is to reduce compute time. HEC-RAS property tables take time
 to build, and a small edit can mean building all of them again. PTABR finds the 2D cells and
