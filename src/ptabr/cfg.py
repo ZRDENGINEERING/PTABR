@@ -30,7 +30,7 @@ def _from_project(s):
     if not s.get("CFG_DIR"):
         raise SystemExit("Set RAS_PRJ, or CFG_DIR to use the project config")
     sys.path.insert(0, str(s["CFG_DIR"]))
-    from zrdcfg import ProjectCfg
+    from zrdcfg import ProjectCfg # pyright: ignore[reportMissingImports]
 
     class PtabrCfg(ProjectCfg):
         def build_paths(self):

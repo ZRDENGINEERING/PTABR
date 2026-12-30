@@ -15,6 +15,7 @@ What the manual leaves open is decided here, not copied from the software:
     assemble); a sliver of a pixel at the bottom makes the computed water level run away
   - every table covers at least the laminar (sheet flow) depth, so flat ground has one too
 """
+
 import atexit
 import os
 from concurrent.futures import ProcessPoolExecutor
