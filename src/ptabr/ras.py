@@ -126,6 +126,7 @@ def outcome(messages):
         return m.group(1).strip() if m else ""
     lines = [x.strip() for x in messages.splitlines() if re.search(r"property tables|association tables|tables complete", x, re.I)]
     return {"tables": lines,
+            "built": [x for x in lines if "2D Flow Area" in x and "current" not in x],
             "table s": round(sum(float(x) for x in re.findall(r"tables complete ([\d.]+) sec", messages)), 1),
             "simulation": first(r"Unsteady Flow Computations[ \t]+([\d:<]+)[ \t]*[\r\n]"),
             "volume error %": first(r"Volume Accounting Error as percentage:\s*([\d.Ee+-]+)")}

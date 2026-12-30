@@ -30,6 +30,9 @@ MESH = ("Cells Center Coordinate", "Cells FacePoint Indexes", "FacePoints Coordi
 PER_ITEM = ("Cells Minimum Elevation", "Cells Surface Area", "Cells Center Manning's n",
             "Faces Minimum Elevation")
 
+IMPERVIOUS = "Percent Impervious"       # group with these, one value per cell, cell and face
+IMPERVIOUS_SETS = tuple(f"{IMPERVIOUS}/{k}" for k in ("Percent Impervious", "Cell Center Classifications",
+                                                      "Face Center Classifications"))
 RELATED = ("FacePoints Elevation", "Faces Low Elevation Centroid", "Faces Profile Info", "Faces Profile Values")
 # 2D area fields that describe the mesh; every other field describes the tables
 MESH_FIELDS = ("Cell Average Size", "Cell Maximum Index", "Cell Maximum Size", "Cell Minimum Size", "Data Date",
@@ -280,21 +283,21 @@ def fingerprint(path, name, key):
         return np.asarray(a.attrs[key]).tobytes() if a is not None and key in a.attrs else None
 
 
-def read_land_cover(geom, name):
+def read_land_cover(geom, name, column_name="ManningsN"):
     """(raster, {value: land cover}, {land cover: layer n}, {land cover: geometry n},
     [(region polygon, {land cover: n})], [(polygon, land cover)] drawn over the raster).
-    name is the path saved in the geometry."""
+    name is the path saved in the geometry. Another column than n comes without the geometry's values."""
     path = (geom.path.parent / name).resolve()
     with open_hdf(path) as f:
         names = {int(r["ID"]): text(r["Name"]) for r in f["Raster Map"][()]}
-        layer = {text(r["Name"]): float(r["ManningsN"]) for r in f["Variables"][()]}
+        layer = {text(r["Name"]): float(r[column_name]) for r in f["Variables"][()]}
         drawn = f.get("Classification Polygons")
         drawn = [] if drawn is None else list(zip(_polygons(drawn, "Land cover polygons"),
                                                   (text(r["Classification"]) for r in drawn["Attributes"][()])))
     base, regions = {}, []
     with open_hdf(geom.path) as f:
         g = f.get("Geometry/Land Cover (Manning's n)")
-        if g is not None and "Calibration Table" in g:
+        if column_name == "ManningsN" and g is not None and "Calibration Table" in g:
             t = g["Calibration Table"][()]
             column = lambda k: {text(r[0]): float(r[k]) for r in t if np.isfinite(r[k])}
             base = column(1)
@@ -503,7 +506,11 @@ def read_related(path, name):
         gone = [k for k in RELATED if k not in a]
         if gone or COMPUTED not in a.attrs:
             raise LetRas(f"{path.name}, {name}: tables are incomplete ({', '.join(gone) or COMPUTED})")
-        return {k: a[k][()] for k in RELATED}
+        if any("Infiltration" in k for k in a):
+            raise LetRas(f"{name}: PTABR does not compute infiltration values for cells yet")
+        if IMPERVIOUS in a and any("Impervious" in k for k in f["Geometry"]):
+            raise LetRas(f"{name}: percent impervious values set in the geometry are not supported yet")
+        return {k: a[k][()] for k in RELATED + (IMPERVIOUS_SETS if IMPERVIOUS in a else ())}
 
 
 def _raw_attrs(o):
@@ -565,7 +572,7 @@ def clear_tables(path, name):
         for k in list(a.attrs):
             if k not in MESH_FIELDS:
                 del a.attrs[k]
-        for k in {*TABLES, *PER_ITEM, *RELATED} & set(a):
+        for k in {*TABLES, *PER_ITEM, *RELATED, IMPERVIOUS} & set(a):
             del a[k]
 
 
@@ -597,6 +604,7 @@ def write_tables(path, name, base_path, arrays, leave_out=()):
     with open_hdf(base_path) as b:
         old = b[AREAS][name]
         status = {k: v for k, v in _raw_attrs(old).items() if k not in MESH_FIELDS and k not in leave_out}
+        groups = {g: _raw_attrs(old[g]) for g in {k.split("/")[0] for k in arrays if "/" in k}}
         layout = {k: (old[k].dtype, old[k].chunks, old[k].fillvalue, _raw_attrs(old[k])) for k in arrays}
     kind, space, was = status[COMPUTED]
     status[COMPUTED] = kind, space, np.array(datetime.now().strftime("%d%b%Y %H:%M:%S").upper().encode(), was.dtype)
@@ -611,6 +619,12 @@ def write_tables(path, name, base_path, arrays, leave_out=()):
                 del a.attrs[k]
         f.flush()
         stored = {}
+        for g, attrs in groups.items():
+            if g in a:
+                del a[g]
+            a.create_group(g)
+            for x, raw in attrs.items():
+                _write_raw(a[g], x, raw)
         for k, v in arrays.items():
             dtype, chunks, fill, attrs = layout[k]
             if k in a:

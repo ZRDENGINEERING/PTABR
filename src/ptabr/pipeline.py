@@ -113,7 +113,7 @@ def changes(s, paths, geom):
     print(f"  {book}\n  {paths.gpkg}")
 
 
-def _compute(geom, found):
+def _compute(geom, found, olds, related):
     ground = terrain.for_geometry(geom)
     for a in geom.areas:
         c = found[a.name]
@@ -122,7 +122,9 @@ def _compute(geom, found):
         if touched:
             raise LetRas(f"{a.name}: changed cells or faces touch terrain modifications PTABR does not apply "
                              f"({'; '.join(touched)}). Let the model software compute this geometry.")
-    done = {a.name: tables_2d.compute(a, found[a.name], ground, landcover.for_area(geom, a)) for a in geom.areas}
+    done = {a.name: tables_2d.compute(a, found[a.name], ground, landcover.for_area(geom, a),
+                                      landcover.impervious(geom, a, olds[a.name], related[a.name]))
+            for a in geom.areas}
     print(f"  {sum(len(c.cells) for c in done.values()):,} cells and "
           f"{sum(len(c.faces) for c in done.values()):,} faces computed")
     return done
@@ -141,10 +143,10 @@ def save(s, paths, geom):
     if why:
         raise LetRas("Not saved, because the base tables were made from different inputs:\n  " + "\n  ".join(why))
     marks.append(perf_counter())
-    done = _compute(geom, found)
+    related = {a.name: geom_io.read_related(base.path, a.name) for a in geom.areas}
+    done = _compute(geom, found, olds, related)
     marks.append(perf_counter())
-    ready = {a.name: assemble.arrays(a, olds[a.name], geom_io.read_related(base.path, a.name),
-                                     found[a.name], done[a.name]) for a in geom.areas}
+    ready = {a.name: assemble.arrays(a, olds[a.name], related[a.name], found[a.name], done[a.name]) for a in geom.areas}
     kept = _save_structures(geom, base, s["BASE"])
     for name, arrays in ready.items():
         geom_io.write_tables(geom.path, name, base.path, arrays, () if kept else ("Connection Profile Hash",))
@@ -241,7 +243,7 @@ def run_ras(s, paths, geom):
         raise SystemExit(f"{plan} did not finish in HEC-RAS after {took:.0f} s\n  {tail}\n  "
                          + _data_errors(paths, plan, started))
     said = ras.outcome(result.messages)
-    kept = all(np.array_equal(a.data[k], b.data[k], equal_nan=True) if a.data[k] is not None else False
+    kept = not said["built"] and all(np.array_equal(a.data[k], b.data[k], equal_nan=True) if a.data[k] is not None else False
                for a, b in zip(before.areas, after.areas) for k in geom_io.TABLES)
     if kept:
         print("  HEC-RAS kept the mesh tables")

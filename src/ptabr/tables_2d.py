@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .geom_io import LetRas
 from .mesh import Shapes
 
 PARALLEL_OVER = 4000     # cells plus faces; smaller jobs finish sooner in one process
@@ -48,17 +47,20 @@ class Computed:
     profiles: dict = field(default_factory=dict)    # face index -> rows of station, elevation
     lows: dict = field(default_factory=dict)        # face index -> station of its low spot
     cell_n: dict = field(default_factory=dict)      # cell index -> n at its center
+    impervious: dict = field(default_factory=dict)  # cell index -> percent impervious
+    cell_class: dict = field(default_factory=dict)  # cell index -> land cover class
+    face_class: dict = field(default_factory=dict)  # face index -> land cover class
     pixel: float = 0.0                              # area of one terrain pixel
 
 
-def compute(area, change, terrain, land=None):
+def compute(area, change, terrain, land=None, impervious=None):
     """New tables for every cell and face that is not labelled unchanged."""
-    if area.settings.get("Composite LC"):
-        raise LetRas(f"{area.name}: composite land cover values in cells are not supported yet")
     shapes, out = Shapes(area), Computed(pixel=terrain.pixel)
     todo = _in_order(shapes, np.flatnonzero(change.cells != "unchanged"),
                      np.flatnonzero(change.faces != "unchanged"))
     face_n = _roughness(area, change, land, shapes, out)
+    if impervious:
+        _imperviousness(area, change, impervious, shapes, out)
     if len(todo) < PARALLEL_OVER:
         _start(shapes, area.settings, face_n, lambda: terrain, ())
         parts = [_chunk(todo)]
@@ -85,9 +87,26 @@ def _roughness(area, change, land, shapes, out):
     cells = np.concatenate([np.flatnonzero(change.cells != "unchanged"), np.arange(area.n_cells, len(centers))])
     at = (lambda xy: land.n_at(xy, n).tolist()) if land else (lambda xy: [n] * len(xy))
     out.cell_n.update(zip(cells.tolist(), at(centers[cells])))
+    if land and area.settings.get("Composite LC"):
+        out.cell_n.update((i, land.cell(shapes.ring(i), n)[0]) for i in cells[cells < area.n_cells].tolist())
     if land and area.settings.get("Multiple Face Mann n"):
         return dict(zip(faces.tolist(), land.along([shapes.line(i) for i in faces.tolist()], n)))
     return dict(zip(faces.tolist(), at(shapes.xy[shapes.ends[faces]].mean(1))))
+
+
+def _imperviousness(area, change, layer, shapes, out):
+    """Percent impervious and land cover class of the changed cells, class of the changed faces."""
+    cells, faces = np.flatnonzero(change.cells != "unchanged"), np.flatnonzero(change.faces != "unchanged")
+    if area.settings.get("Composite LC"):
+        found = [layer.cell(shapes.ring(i), 0, zero_ok=True) for i in cells.tolist()]
+        value, ids = [v for v, _ in found], [i for _, i in found]
+    else:
+        ids = layer.ids_at(area.data["Cells Center Coordinate"][cells])
+        value = np.nan_to_num(layer.look_up(ids, layer.values)).tolist()
+    out.impervious.update(zip(cells.tolist(), value))
+    out.cell_class.update(zip(cells.tolist(), layer.classes(ids).tolist()))
+    middle = shapes.xy[shapes.ends[faces]].mean(1)
+    out.face_class.update(zip(faces.tolist(), layer.classes(layer.ids_at(middle)).tolist()))
 
 
 def _in_order(shapes, cells, faces):

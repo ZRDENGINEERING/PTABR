@@ -3,7 +3,7 @@ changed ones from tables_2d. No file access here; geom_io.write_tables does the 
 import numpy as np
 
 from .changes import MATCH_DIGITS
-from .geom_io import LetRas
+from .geom_io import IMPERVIOUS_SETS, LetRas
 from .tables_2d import CELL, FACE
 
 PROFILE = "Faces Profile"
@@ -51,6 +51,11 @@ def arrays(area, old, old_extra, change, done):
     rough = old.data["Cells Center Manning's n"]
     out["Cells Center Manning's n"] = np.array(
         [done.cell_n[i] if i in done.cell_n else rough[change.cell_was[i]] for i in range(n_all)], np.float32)
+    if IMPERVIOUS_SETS[0] in old_extra:
+        for k, new, was in zip(IMPERVIOUS_SETS, (done.impervious, done.cell_class, done.face_class),
+                               (change.cell_was[:n], change.cell_was[:n], change.face_was)):
+            out[k] = np.array([new[i] if i in new else old_extra[k][w] for i, w in enumerate(was.tolist())],
+                              old_extra[k].dtype)
     out["FacePoints Elevation"] = _point_elevations(area, old, old_extra["FacePoints Elevation"], done)
     return out
 
