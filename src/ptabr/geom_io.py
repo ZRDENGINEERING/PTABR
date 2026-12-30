@@ -282,11 +282,15 @@ def fingerprint(path, name, key):
 
 def read_land_cover(geom, name):
     """(raster, {value: land cover}, {land cover: layer n}, {land cover: geometry n},
-    [(region polygon, {land cover: n})]). name is the path saved in the geometry."""
+    [(region polygon, {land cover: n})], [(polygon, land cover)] drawn over the raster).
+    name is the path saved in the geometry."""
     path = (geom.path.parent / name).resolve()
     with open_hdf(path) as f:
         names = {int(r["ID"]): text(r["Name"]) for r in f["Raster Map"][()]}
         layer = {text(r["Name"]): float(r["ManningsN"]) for r in f["Variables"][()]}
+        drawn = f.get("Classification Polygons")
+        drawn = [] if drawn is None else list(zip(_polygons(drawn, "Land cover polygons"),
+                                                  (text(r["Classification"]) for r in drawn["Attributes"][()])))
     base, regions = {}, []
     with open_hdf(geom.path) as f:
         g = f.get("Geometry/Land Cover (Manning's n)")
@@ -294,11 +298,17 @@ def read_land_cover(geom, name):
             t = g["Calibration Table"][()]
             column = lambda k: {text(r[0]): float(r[k]) for r in t if np.isfinite(r[k])}
             base = column(1)
-            for k, (start, count, _, parts) in enumerate(g["Polygon Info"][()] if "Polygon Info" in g else ()):
-                if parts != 1:
-                    raise LetRas("Manning's n calibration regions with several parts are not supported yet")
-                regions.append((shapely.Polygon(g["Polygon Points"][start:start + count]), column(2 + k)))
-    return path.with_suffix(".tif"), names, layer, base, regions
+            regions = [(p, column(2 + k)) for k, p in enumerate(_polygons(g, "Manning's n calibration regions"))]
+    return path.with_suffix(".tif"), names, layer, base, regions, drawn
+
+
+def _polygons(g, what):
+    out = []
+    for start, count, _, parts in g["Polygon Info"][()] if "Polygon Info" in g else ():
+        if parts != 1:
+            raise LetRas(f"{what} with several parts are not supported yet")
+        out.append(shapely.Polygon(g["Polygon Points"][start:start + count]))
+    return out
 
 
 # ---- is the mesh built from the current points? -------------------------------------------

@@ -6,10 +6,16 @@ Method from HEC's published 2D Modeling User's Manual (CPD-68A):
   ch. 3         meaning of the filter tolerances and the conveyance ratio
   mesh page     Cell Minimum Area Fraction x cell area = least wet area at the cell's lowest
                 elevation; with less, the computed water level runs away (tested)
+  property tables page of the online 2D manual, and Composite Manning's n for the Main Channel
+  in the Hydraulic Reference Manual (eq. 6-17 of Chow, 1959):
+                with several n values per face, n = (sum(P_i n_i^1.5) / P)^(2/3) over the wet
+                pieces of the face; constant once the whole face is wet
 What the manual leaves open is decided here, not copied from the software:
   - pixels are flat for volumes; ground is interpolated between pixel centers for faces
   - points are dropped with the Douglas-Peucker method (Douglas and Peucker, 1973); a
     tolerance is an error in water level: volume error / wet area, or area error / wet width
+  - with several n values, a face is split where it crosses into another land cover pixel; a dry
+    face has the n of its lowest ground
   - no wall is added to the wetted perimeter at the ends of a face
   - conveyance points stop being added when they are closer than a quarter of the laminar
     depth: closer ones add many rows and hardly any accuracy
@@ -47,8 +53,8 @@ class Computed:
 
 def compute(area, change, terrain, land=None):
     """New tables for every cell and face that is not labelled unchanged."""
-    if area.settings.get("Multiple Face Mann n") or area.settings.get("Composite LC"):
-        raise LetRas(f"{area.name}: several Manning's n values per face are not supported yet")
+    if area.settings.get("Composite LC"):
+        raise LetRas(f"{area.name}: composite land cover values in cells are not supported yet")
     shapes, out = Shapes(area), Computed(pixel=terrain.pixel)
     todo = _in_order(shapes, np.flatnonzero(change.cells != "unchanged"),
                      np.flatnonzero(change.faces != "unchanged"))
@@ -70,14 +76,17 @@ def compute(area, change, terrain, land=None):
 
 
 def _roughness(area, change, land, shapes, out):
-    """{face index: n at the middle of its ends} for the changed faces; also fills out.cell_n for
-    the changed cells and all boundary cells."""
+    """{face index: n} for the changed faces: n at the middle of its ends, or (stations, n between
+    them) with several values per face. Also fills out.cell_n for the changed cells and all
+    boundary cells."""
     n = area.settings["Mann"]
     centers = area.data["Cells Center Coordinate"]
     faces = np.flatnonzero(change.faces != "unchanged")
     cells = np.concatenate([np.flatnonzero(change.cells != "unchanged"), np.arange(area.n_cells, len(centers))])
     at = (lambda xy: land.n_at(xy, n).tolist()) if land else (lambda xy: [n] * len(xy))
     out.cell_n.update(zip(cells.tolist(), at(centers[cells])))
+    if land and area.settings.get("Multiple Face Mann n"):
+        return dict(zip(faces.tolist(), land.along([shapes.line(i) for i in faces.tolist()], n)))
     return dict(zip(faces.tolist(), at(shapes.xy[shapes.ends[faces]].mean(1))))
 
 
@@ -125,7 +134,8 @@ def _chunk(items):
                 continue
             sta, z = thin_profile(*pr, s["Face Profile Tol"])
             sec = Section(sta, z)
-            out.faces[i] = face_table(sec, face_n[i], s["Face Area Tol"], s["Face Conv Ratio"], s["Laminar Depth"])
+            rough = split_by_n(sta, z, *face_n[i]) if isinstance(face_n[i], tuple) else face_n[i]
+            out.faces[i] = face_table(sec, rough, s["Face Area Tol"], s["Face Conv Ratio"], s["Laminar Depth"])
             out.profiles[i] = np.column_stack([sta, z])
             out.lows[i] = low_spot(sta, z, sec)
     return out
@@ -147,27 +157,39 @@ def thin_profile(sta, z, tol):
     return sta[keep], z[keep].astype(np.float32).astype(float)
 
 
+def split_by_n(sta, z, cuts, n):
+    """Section of the same profile, cut where n changes; n[k] applies from cuts[k] to cuts[k + 1]."""
+    if len(n) == 1:
+        return float(n[0])
+    x = np.union1d(sta, cuts[1:-1])
+    x = x[x <= sta[-1]]
+    k = np.searchsorted(cuts[1:-1], (x[:-1] + x[1:]) / 2)
+    return Section(x, np.interp(x, sta, z), n[k])
+
+
 class Section:
     """Flow area, wetted perimeter and top width of a ground profile. Between two neighboring
     ground elevations width and perimeter change linearly, so area is a quadratic."""
 
-    def __init__(self, sta, z):
+    def __init__(self, sta, z, n=None):
         dx, rise = np.diff(sta), np.abs(np.diff(z))
         self.h, k = np.unique(z, return_inverse=True)
-        n, gap = len(self.h), np.diff(self.h)
+        size, gap = len(self.h), np.diff(self.h)
         lo, hi, flat = np.minimum(k[:-1], k[1:]), np.maximum(k[:-1], k[1:]), rise == 0
         up = ~flat
 
         def linear(length):
             """Value just above each elevation and slope to the next, for lengths per piece."""
             per = length[up] / rise[up]
-            slope = np.cumsum(np.bincount(lo[up], per, n) - np.bincount(hi[up], per, n))
+            slope = np.cumsum(np.bincount(lo[up], per, size) - np.bincount(hi[up], per, size))
             slope[-1] = 0
-            step = np.cumsum(np.bincount(lo[flat], length[flat], n))
+            step = np.cumsum(np.bincount(lo[flat], length[flat], size))
             return step + np.concatenate([[0], np.cumsum(slope[:-1] * gap)]), slope
 
         self.w, self.dw = linear(dx)
         self.p, self.dp = linear(np.hypot(dx, rise))
+        if n is not None:       # n per piece
+            self.q, self.dq = linear(np.hypot(dx, rise) * np.asarray(n, float) ** 1.5)
         self.a = np.concatenate([[0], np.cumsum(gap * (self.w[:-1] + self.dw[:-1] * gap / 2))])
 
     def at(self, x):
@@ -178,6 +200,14 @@ class Section:
         return (self.a[k] + d * (self.w[k] + self.dw[k] * d / 2),
                 (self.p[k] + self.dp[k] * d) * wet, (self.w[k] + self.dw[k] * d) * wet)
 
+    def composite_n(self, x):
+        """n of the wet pieces at water levels x; at the bottom, that of the lowest ground."""
+        k = np.maximum(np.searchsorted(self.h, x) - 1, 0)
+        d = np.maximum(x - self.h[k], 0)
+        p, q = self.p[k] + self.dp[k] * d, self.q[k] + self.dq[k] * d
+        dry = p <= 0
+        return (np.where(dry, self.dq[k], q) / np.where(dry, self.dp[k], p)) ** (2 / 3)
+
     def level(self, area):
         """Water level that holds a flow area."""
         k = max(int(np.searchsorted(self.a, area)) - 1, 0)
@@ -187,7 +217,13 @@ class Section:
     def conveyance(self, x, n):
         """Relative conveyance, A R^(2/3) / n; the unit constant cancels in the comparison."""
         a, p, _ = self.at(x)
+        n = roughness(n, x)
         return a * np.divide(a, p, out=np.zeros_like(a), where=p > 0) ** (2 / 3) / n
+
+
+def roughness(n, x):
+    """n at water levels x, from one value or from a Section with n per piece."""
+    return n.composite_n(x) if isinstance(n, Section) else np.full(len(x), float(n))
 
 
 def low_spot(sta, z, sec):
@@ -208,7 +244,7 @@ def face_table(sec, n, area_tol, conv_ratio, min_depth):
     h = h[simplify(h, a, np.maximum(w, 1e-6), area_tol)]
     h = add_conveyance_points(sec, n, h, conv_ratio, max(area_tol, min_depth / 4, 0.001))
     a, p, _ = sec.at(h)
-    return np.column_stack([h, a, p, np.full(len(h), float(n))])
+    return np.column_stack([h, a, p, roughness(n, h)])
 
 
 def add_conveyance_points(sec, n, h, ratio, min_step):
