@@ -189,7 +189,8 @@ class Section:
 
 
 def low_spot(sta, z, sec):
-    """Centroid station of the lowest 5% of the flow area below the top of the profile."""
+    """Centroid station of the lowest 5% of the flow area below the top of the profile. The 5%
+    is stated in the geometry file, in the label of this field."""
     if sec.a[-1] <= 0:
         return float(sta[-1] / 2)
     x = np.linspace(sta[0], sta[-1], 1001)
