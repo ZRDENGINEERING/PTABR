@@ -66,6 +66,34 @@ def area_sheet(geom, R):
     return head, rows
 
 
+def area_stats(area, R):
+    """{label: text} for one 2D area; '-' where the file has no value."""
+    def span(v, step):
+        if v is None or not len(v) or np.isnan(v).all():
+            return "-"
+        low, mid, high = (float(rnd(f(v), R[step])) for f in (np.nanmin, np.nanmean, np.nanmax))
+        return f"{low:,.10g} / {mid:,.10g} / {high:,.10g}"
+
+    def per_item(key, n):
+        info = area.data[key + " Info"]
+        return "-" if info is None else f"{info[:n, 1].mean():.1f}"
+
+    n, m = area.n_cells, area.n_faces
+    size, low = area.data["Cells Surface Area"], area.data["Cells Minimum Elevation"]
+    same = geom_io.mesh_current(area)
+    return {"Cells": f"{n:,}", "Cells without table": f"{int((~area.cell_ok).sum()):,}",
+            "Faces": f"{m:,}", "Faces without table": f"{int((~area.face_ok).sum()):,}",
+            "Cell area, min / mean / max": span(None if size is None else size[:n], "area"),
+            "Cell low point, min / mean / max": span(None if low is None else low[:n], "elevation"),
+            "Points per cell table": per_item("Cells Volume Elevation", n),
+            "Points per face table": per_item("Faces Area Elevation", m),
+            "Mesh built": area.attrs.get("Data Date") or "-",
+            "Mesh matches its points": "-" if same is None else "yes" if same else "NO",
+            "Tables computed": area.attrs.get("Property Tables Last Computed") or "-",
+            "Terrain": area.attrs.get("Terrain Filename") or "-",
+            "Land cover": area.attrs.get("Land Cover Filename") or "-"}
+
+
 def structure_sheet(geom):
     head = ["Structure", "Type", "Table", "Curves", "Points", "Structure edited", "Table made from edit"]
     return head, [[s.name, s.mode, "yes" if s.table is not None else "none",

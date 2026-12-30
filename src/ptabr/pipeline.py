@@ -17,11 +17,26 @@ def _book(paths, geom):
 
 
 def read(s, paths, geom):
-    print(geom.path)
-    for a in geom.areas:
-        print(f"  {a.name}: {a.n_cells:,} cells, {a.n_faces:,} faces")
-    n = sum(x.table is not None for x in geom.structures)
-    print(f"  {len(geom.structures)} structures, {n} with tables")
+    """Stats of BASE and GEOM side by side."""
+    shown = [("GEOM", geom)]
+    if s.get("BASE"):
+        path = geom_io.geometry_path(paths.prj, s["BASE"])
+        if path != geom.path:
+            shown.insert(0, ("BASE", geom_io.read_geometry(path)))
+
+    def line(label, values):
+        print(f"  {label:<37}" + "".join(f"{v:<34}" for v in values).rstrip())
+
+    print(paths.prj)
+    line("", [f"{what} {g.path.name[:-4].rsplit('.', 1)[1]}" for what, g in shown])
+    line("Title", [g.attrs.get("Title") or "-" for _, g in shown])
+    line("Structures", [f"{len(g.structures)}, {sum(x.table is not None for x in g.structures)} with tables"
+                        for _, g in shown])
+    for name in dict.fromkeys(a.name for _, g in shown for a in g.areas):
+        print(f"  2D area {name}")
+        stats = [next((report.area_stats(a, s["ROUND"]) for a in g.areas if a.name == name), {}) for _, g in shown]
+        for label in dict.fromkeys(k for x in stats for k in x):
+            line("  " + label, [x.get(label, "-") for x in stats])
 
 
 def summary(s, paths, geom):
